@@ -3,7 +3,7 @@
 //   addPendingDelete, removePendingDelete, cloudFetchAll, cloudUpsert, cloudDeleteBook,
 //   cloudWriteTombstone, CLOUD_SETUP_SQL, normalizeCloudUrl, formatSyncTime
 
-import type { Book, Progress } from './types';
+import type { Book, BookGroup, Progress } from './types';
 
 const CONFIG_KEY = 'shiyue:cloud';
 const SYNCED_KEY = 'shiyue:cloud-synced';
@@ -41,9 +41,10 @@ export type CloudConfig = {
    Project URL、anon public key 和同步码；填写后保存在本机，之后自动同步。 */
 
 export type CloudRow = {
-  kind: 'book' | 'progress' | 'deleted';
+  kind: 'book' | 'progress' | 'deleted' | 'group' | 'meta';
   item_id: string;
-  payload: Book | Progress | { deletedAt?: number } | Record<string, unknown>;
+  /** meta 行记录书名/作者/分类的轻量修改，避免改个名就把整本书重传 */
+  payload: Book | Progress | BookGroup | { deletedAt?: number } | Record<string, unknown>;
   updated_at: string;
 };
 
@@ -226,7 +227,7 @@ export async function cloudUpsert(
 export async function cloudDeleteBook(config: CloudConfig, bookId: string) {
   const url = `${cleanBase(config)}/rest/v1/${TABLE}?code=eq.${encodeURIComponent(
     config.code,
-  )}&item_id=eq.${encodeURIComponent(bookId)}&kind=in.(book,progress)`;
+  )}&item_id=eq.${encodeURIComponent(bookId)}&kind=in.(book,progress,meta)`;
   let response: Response;
   try {
     response = await fetch(url, { method: 'DELETE', headers: headers(config) });

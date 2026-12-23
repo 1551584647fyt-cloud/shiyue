@@ -1,8 +1,9 @@
-import { BookOpen, User } from 'lucide-react';
+import { BookOpen, Folder, User } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 const TABS = [
   { to: '/', label: '书架', Icon: BookOpen },
+  { to: '/groups', label: '分类', Icon: Folder },
   { to: '/me', label: '我的', Icon: User },
 ];
 

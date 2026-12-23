@@ -4,6 +4,7 @@ import { Check, Loader2 } from 'lucide-react';
 import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import UpdateBanner from '@/components/UpdateBanner';
+import GroupsPage from '@/pages/GroupsPage';
 import MePage from '@/pages/MePage';
 import ReaderPage from '@/pages/ReaderPage';
 import ShelfPage from '@/pages/ShelfPage';
@@ -140,6 +141,7 @@ export default function App() {
       <IncomingFileHandler />
       <Routes>
         <Route path="/" element={<ShelfPage />} />
+        <Route path="/groups" element={<GroupsPage />} />
         <Route path="/me" element={<MePage />} />
         <Route path="/book/:id" element={<BookRedirect />} />
         <Route path="/read/:id" element={<ReaderPage />} />

@@ -16,6 +16,19 @@ export type BookMeta = {
   words: number;
   source: BookSource;
   addedAt: number;
+  /** 所属分类；null / 未填表示未分类 */
+  groupId?: string | null;
+  /** 书名、作者、分类最后一次修改时间（用于云端合并） */
+  metaUpdatedAt?: number;
+};
+
+/** 书籍分类（支持云端同步；deletedAt 仅用于删除墓碑） */
+export type BookGroup = {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number;
 };
 
 export type Book = BookMeta & {
@@ -38,5 +51,6 @@ export type ReaderSettings = {
   lineHeight: number;
   font: 'serif' | 'sans' | 'xiaolai' | 'wenkai' | 'fangsong' | 'harmony' | 'zhisong' | 'xihei';
   theme: 'paper' | 'white' | 'green' | 'mist' | 'rose' | 'lavender' | 'night';
-  dim: number;
+  /** 翻页方式：slide 滑动 / fade 淡入 / none 无动画 */
+  pageTurn: 'slide' | 'fade' | 'none';
 };

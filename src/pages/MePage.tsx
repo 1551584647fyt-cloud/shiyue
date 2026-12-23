@@ -116,8 +116,8 @@ export default function MePage() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="px-3 first:pl-0 last:pr-0">
-      <div className="font-serif text-[15px] leading-tight font-semibold">{value}</div>
+    <div className="flex min-w-0 flex-col items-center px-2 text-center">
+      <div className="max-w-full truncate font-serif text-[15px] leading-tight font-semibold">{value}</div>
       <div className="mt-1 text-[10.5px] text-muted">{label}</div>
     </div>
   );

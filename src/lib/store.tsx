@@ -25,7 +25,7 @@ import {
   type CloudSyncResult,
 } from './cloud';
 import { countWords } from './parse';
-import type { Book, BookMeta, Progress, ReaderSettings } from './types';
+import type { Book, BookGroup, BookMeta, Progress, ReaderSettings } from './types';
 import { SAMPLE_BOOKS } from '@/data/samples';
 
 const LIB_KEY = 'shiyue:library';
@@ -33,14 +33,25 @@ const PROG_KEY = 'shiyue:progress';
 const SET_KEY = 'shiyue:settings';
 const DAILY_KEY = 'shiyue:daily';
 const SEED_KEY = 'shiyue:seeded';
+const GROUPS_KEY = 'shiyue:groups';
+const GROUP_DEL_KEY = 'shiyue:group-deletes';
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   fontSize: 19,
   lineHeight: 1.75,
   font: 'serif',
   theme: 'paper',
-  dim: 0,
+  pageTurn: 'slide',
 };
+
+type MetaRowPayload = {
+  title?: string;
+  author?: string;
+  groupId?: string | null;
+  updatedAt?: number;
+};
+
+const cleanName = (raw: string, max = 24) => raw.trim().replace(/\s+/g, ' ').slice(0, max);
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -70,6 +81,7 @@ type Ctx = {
   progress: Record<string, Progress>;
   settings: ReaderSettings;
   daily: Record<string, number>;
+  groups: BookGroup[];
   syncedIds: Record<string, number>;
   cloudSyncing: boolean;
   /** 正在后台从云端删除的书（悬浮小窗展示，不阻塞操作） */
@@ -78,6 +90,13 @@ type Ctx = {
   showToast: (msg: string) => void;
   addBooks: (input: AddBookInput[]) => Promise<string[]>;
   removeBook: (id: string) => Promise<void>;
+  updateBookMeta: (
+    id: string,
+    patch: { title?: string; author?: string; groupId?: string | null },
+  ) => void;
+  addGroup: (name: string) => string;
+  renameGroup: (id: string, name: string) => void;
+  deleteGroup: (id: string) => void;
   getBook: (id: string) => Promise<Book | undefined>;
   saveProgress: (id: string, next: Omit<Progress, 'updatedAt'>) => void;
   addReadingTime: (seconds: number) => void;
@@ -116,20 +135,43 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     read<Record<string, Progress>>(PROG_KEY, {}),
   );
   const [settings, setSettings] = useState<ReaderSettings>(() => {
-    const raw = read<Partial<Omit<ReaderSettings, 'font'>> & { font?: string }>(SET_KEY, {});
+    const raw = read<Record<string, unknown>>(SET_KEY, {});
     /* 1.3.0 换掉了楷体和汇文明朝：旧设置里存着这两款的自动回退到宋体 */
     const legacyFont = raw.font === 'kai' || raw.font === 'mincho';
     const font = (
-      legacyFont ? DEFAULT_SETTINGS.font : raw.font || DEFAULT_SETTINGS.font
+      legacyFont ? DEFAULT_SETTINGS.font : (raw.font as string) || DEFAULT_SETTINGS.font
     ) as ReaderSettings['font'];
+    const themes: ReaderSettings['theme'][] = [
+      'paper',
+      'white',
+      'green',
+      'mist',
+      'rose',
+      'lavender',
+      'night',
+    ];
+    const theme = themes.includes(raw.theme as ReaderSettings['theme'])
+      ? (raw.theme as ReaderSettings['theme'])
+      : DEFAULT_SETTINGS.theme;
+    const pageTurn: ReaderSettings['pageTurn'] =
+      raw.pageTurn === 'fade' || raw.pageTurn === 'none' ? raw.pageTurn : 'slide';
     const next: ReaderSettings = {
-      ...DEFAULT_SETTINGS,
-      ...raw,
+      fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : DEFAULT_SETTINGS.fontSize,
+      lineHeight:
+        typeof raw.lineHeight === 'number' ? raw.lineHeight : DEFAULT_SETTINGS.lineHeight,
       font,
+      theme,
+      pageTurn,
     };
-    if (legacyFont) write(SET_KEY, next);
+    /* 1.3.4 起去掉了亮度压暗（不再单独调亮度），旧数据里的 dim 顺手清掉 */
+    if (legacyFont || 'dim' in raw) write(SET_KEY, next);
     return next;
   });
+  const [groups, setGroups] = useState<BookGroup[]>(() =>
+    read<BookGroup[]>(GROUPS_KEY, [])
+      .filter((g) => g && g.id && !g.deletedAt)
+      .sort((a, b) => a.createdAt - b.createdAt),
+  );
   const [daily, setDaily] = useState<Record<string, number>>(() =>
     read<Record<string, number>>(DAILY_KEY, {}),
   );
@@ -143,8 +185,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const toastSeq = useRef(0);
   const booksRef = useRef(books);
   const progressRef = useRef(progress);
+  const groupsRef = useRef(groups);
   booksRef.current = books;
   progressRef.current = progress;
+  groupsRef.current = groups;
 
   const syncingRef = useRef(false);
   const syncTimer = useRef<number | null>(null);
@@ -187,6 +231,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         const cloudBooks = new Map<string, Book>();
         const cloudProgress = new Map<string, Progress>();
         const tombstones = new Map<string, number>();
+        const cloudGroups = new Map<string, BookGroup>();
+        const cloudMeta = new Map<string, MetaRowPayload>();
 
         for (const row of rows) {
           const updatedAt = Date.parse(row.updated_at) || 0;
@@ -201,11 +247,38 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           } else if (row.kind === 'deleted') {
             const stamp = (row.payload as { deletedAt?: number })?.deletedAt;
             tombstones.set(row.item_id, typeof stamp === 'number' ? stamp : updatedAt);
+          } else if (row.kind === 'group') {
+            const group = row.payload as BookGroup;
+            if (group && typeof group === 'object') {
+              if (group.deletedAt) {
+                cloudGroups.set(row.item_id, {
+                  id: row.item_id,
+                  name: '',
+                  createdAt: 0,
+                  updatedAt: group.deletedAt,
+                  deletedAt: group.deletedAt,
+                });
+              } else if (typeof group.name === 'string' && group.name.trim()) {
+                cloudGroups.set(row.item_id, {
+                  id: row.item_id,
+                  name: group.name,
+                  createdAt: Number(group.createdAt) || updatedAt,
+                  updatedAt: Number(group.updatedAt) || updatedAt,
+                });
+              }
+            }
+          } else if (row.kind === 'meta') {
+            const meta = row.payload as MetaRowPayload;
+            if (meta && typeof meta === 'object') cloudMeta.set(row.item_id, meta);
           }
         }
 
         let localBooks = read<BookMeta[]>(LIB_KEY, []);
         const localProgress = read<Record<string, Progress>>(PROG_KEY, {});
+        const localGroups = read<BookGroup[]>(GROUPS_KEY, []).filter(
+          (g) => g && g.id && !g.deletedAt,
+        );
+        const groupDeletes = read<Record<string, number>>(GROUP_DEL_KEY, {});
         const syncedMap = loadSyncedIds();
         const result: CloudSyncResult = {
           uploadedBooks: 0,
@@ -231,6 +304,33 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           }
         }
         const pending = loadPendingDeletes();
+
+        /* 分类：本地和云端按 updatedAt 合并，删除用墓碑（deletedAt）防止另一台设备又传回来 */
+        const localGroupMap = new Map(localGroups.map((g) => [g.id, g]));
+        let groupLocalDirty = false;
+        for (const [id, cg] of cloudGroups) {
+          const lg = localGroupMap.get(id);
+          if (cg.deletedAt) {
+            const localAt = Math.max(lg?.updatedAt ?? 0, groupDeletes[id] ?? 0);
+            if (cg.deletedAt >= localAt) {
+              if (lg) localGroupMap.delete(id);
+              if ((groupDeletes[id] ?? 0) !== cg.deletedAt) {
+                groupDeletes[id] = cg.deletedAt;
+                groupLocalDirty = true;
+              }
+            }
+          } else {
+            const localDel = groupDeletes[id] ?? 0;
+            const shouldTake =
+              (cg.updatedAt ?? 0) > localDel &&
+              (!lg || (cg.updatedAt ?? 0) > (lg.updatedAt ?? 0));
+            if (shouldTake) {
+              localGroupMap.set(id, cg);
+              delete groupDeletes[id];
+              groupLocalDirty = true;
+            }
+          }
+        }
 
         /* 1. 云端墓碑：别的设备删掉的书，本机也删（但阅读时长 daily 不动） */
         const removed = new Set<string>();
@@ -305,6 +405,101 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           await cloudUpsert(config, [{ kind: 'book', item_id: meta.id, payload: full }]);
           result.uploadedBooks += 1;
           syncedMap[meta.id] = Date.now();
+        }
+
+        /* 3.5 书名 / 作者 / 所属分类：按 metaUpdatedAt 合并，轻量同步，不重传整本书 */
+        const metaChanged = new Set<string>();
+        for (const meta of localBooks) {
+          const cloudM = cloudMeta.get(meta.id);
+          const cloudAt = Number(cloudM?.updatedAt) || 0;
+          const localAt = meta.metaUpdatedAt ?? 0;
+          if (cloudM && cloudAt > localAt) {
+            if (typeof cloudM.title === 'string' && cloudM.title.trim()) meta.title = cloudM.title;
+            if (typeof cloudM.author === 'string') meta.author = cloudM.author;
+            if ('groupId' in cloudM) meta.groupId = cloudM.groupId ?? null;
+            meta.metaUpdatedAt = cloudAt;
+            metaChanged.add(meta.id);
+          }
+        }
+        /* 分类在别的设备上被删了：还挂在它名下的书放回「未分类」 */
+        const orphanAt = Date.now();
+        for (const meta of localBooks) {
+          if (meta.groupId && !localGroupMap.has(meta.groupId)) {
+            meta.groupId = null;
+            meta.metaUpdatedAt = Math.max(meta.metaUpdatedAt ?? 0, orphanAt);
+            metaChanged.add(meta.id);
+          }
+        }
+        const upMeta: {
+          kind: 'meta';
+          item_id: string;
+          payload: { title: string; author: string; groupId: string | null; updatedAt: number };
+        }[] = [];
+        for (const meta of localBooks) {
+          if (pending[meta.id] || removed.has(meta.id)) continue;
+          const cloudAt = Number(cloudMeta.get(meta.id)?.updatedAt) || 0;
+          const localAt = meta.metaUpdatedAt ?? 0;
+          if (localAt > cloudAt) {
+            upMeta.push({
+              kind: 'meta',
+              item_id: meta.id,
+              payload: {
+                title: meta.title,
+                author: meta.author,
+                groupId: meta.groupId ?? null,
+                updatedAt: localAt,
+              },
+            });
+          }
+        }
+        if (metaChanged.size) {
+          for (const id of metaChanged) {
+            const meta = localBooks.find((b) => b.id === id);
+            if (!meta) continue;
+            const full = cache.current.get(id) ?? (await bookDb.get(id));
+            if (!full) continue;
+            const next: Book = {
+              ...full,
+              title: meta.title,
+              author: meta.author,
+              groupId: meta.groupId ?? null,
+              metaUpdatedAt: meta.metaUpdatedAt,
+            };
+            await bookDb.put(next);
+            cache.current.set(id, next);
+          }
+          write(LIB_KEY, localBooks);
+          booksRef.current = localBooks;
+          setBooks(localBooks);
+        }
+
+        /* 分类的增删改也同步到云端（kind=group；删除写 deletedAt 墓碑） */
+        const upGroups: { kind: 'group'; item_id: string; payload: BookGroup }[] = [];
+        for (const g of localGroupMap.values()) {
+          const cg = cloudGroups.get(g.id);
+          if (!cg || cg.deletedAt || (g.updatedAt ?? 0) > (cg.updatedAt ?? 0)) {
+            upGroups.push({ kind: 'group', item_id: g.id, payload: g });
+          }
+        }
+        for (const [id, at] of Object.entries(groupDeletes)) {
+          const cg = cloudGroups.get(id);
+          if (!cg || !cg.deletedAt || at > cg.deletedAt) {
+            upGroups.push({
+              kind: 'group',
+              item_id: id,
+              payload: { id, name: '', createdAt: 0, updatedAt: at, deletedAt: at },
+            });
+          }
+        }
+        if (upMeta.length || upGroups.length) {
+          await cloudUpsert(config, [...upMeta, ...upGroups]);
+        }
+        if (groupLocalDirty) {
+          const nextGroups = [...localGroupMap.values()].sort((a, b) => a.createdAt - b.createdAt);
+          groupsRef.current = nextGroups;
+          setGroups(nextGroups);
+          write(GROUPS_KEY, nextGroups);
+          write(GROUP_DEL_KEY, groupDeletes);
         }
 
         /* 4. 阅读进度各自取最新的；新的推上去，云端更新的拉下来 */
@@ -471,6 +666,103 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     [scheduleAutoSync, showToast],
   );
 
+  const persistBookMeta = useCallback(
+    (
+      id: string,
+      patch: { title?: string; author?: string; groupId?: string | null },
+      at = Date.now(),
+    ) => {
+      const current = booksRef.current.find((b) => b.id === id);
+      if (!current) return;
+      const nextMeta: BookMeta = { ...current, ...patch, metaUpdatedAt: at };
+      const nextList = booksRef.current.map((b) => (b.id === id ? nextMeta : b));
+      booksRef.current = nextList;
+      setBooks(nextList);
+      write(LIB_KEY, nextList);
+      void (async () => {
+        const full = cache.current.get(id) ?? (await bookDb.get(id));
+        if (!full) return;
+        const next: Book = { ...full, ...patch, metaUpdatedAt: at };
+        await bookDb.put(next);
+        cache.current.set(id, next);
+      })();
+    },
+    [],
+  );
+
+  const updateBookMeta = useCallback(
+    (id: string, patch: { title?: string; author?: string; groupId?: string | null }) => {
+      const clean: { title?: string; author?: string; groupId?: string | null } = {};
+      if (patch.title !== undefined) clean.title = cleanName(patch.title, 40) || '未命名';
+      if (patch.author !== undefined) clean.author = cleanName(patch.author, 24) || '佚名';
+      if (patch.groupId !== undefined) clean.groupId = patch.groupId;
+      if (!Object.keys(clean).length) return;
+      persistBookMeta(id, clean, Date.now());
+      scheduleAutoSync(1200);
+    },
+    [persistBookMeta, scheduleAutoSync],
+  );
+
+  const addGroup = useCallback(
+    (rawName: string) => {
+      const name = cleanName(rawName);
+      if (!name) return '';
+      const existing = groupsRef.current.find((g) => g.name === name);
+      if (existing) return existing.id;
+      const now = Date.now();
+      const group: BookGroup = {
+        id: `g_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = [...groupsRef.current, group];
+      groupsRef.current = next;
+      setGroups(next);
+      write(GROUPS_KEY, next);
+      scheduleAutoSync(1200);
+      return group.id;
+    },
+    [scheduleAutoSync],
+  );
+
+  const renameGroup = useCallback(
+    (id: string, rawName: string) => {
+      const name = cleanName(rawName);
+      if (!name) return;
+      const cur = groupsRef.current.find((g) => g.id === id);
+      if (!cur || cur.name === name) return;
+      const next = groupsRef.current.map((g) =>
+        g.id === id ? { ...g, name, updatedAt: Date.now() } : g,
+      );
+      groupsRef.current = next;
+      setGroups(next);
+      write(GROUPS_KEY, next);
+      scheduleAutoSync(1200);
+    },
+    [scheduleAutoSync],
+  );
+
+  const deleteGroup = useCallback(
+    (id: string) => {
+      const cur = groupsRef.current.find((g) => g.id === id);
+      if (!cur) return;
+      const at = Date.now();
+      const next = groupsRef.current.filter((g) => g.id !== id);
+      groupsRef.current = next;
+      setGroups(next);
+      write(GROUPS_KEY, next);
+      const tombstones = read<Record<string, number>>(GROUP_DEL_KEY, {});
+      tombstones[id] = at;
+      write(GROUP_DEL_KEY, tombstones);
+      /* 分类删掉后，里面的书回到未分类，书本身不删 */
+      const affected = booksRef.current.filter((b) => b.groupId === id);
+      for (const book of affected) persistBookMeta(book.id, { groupId: null }, at);
+      scheduleAutoSync(1200);
+    },
+    [persistBookMeta, scheduleAutoSync],
+  );
+
   const getBook = useCallback(async (id: string) => {
     const hit = cache.current.get(id);
     if (hit) return hit;
@@ -573,6 +865,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       progress,
       settings,
       daily,
+      groups,
       syncedIds,
       cloudSyncing,
       deleteJobs,
@@ -580,6 +873,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       showToast,
       addBooks,
       removeBook,
+      updateBookMeta,
+      addGroup,
+      renameGroup,
+      deleteGroup,
       getBook,
       saveProgress,
       addReadingTime,
@@ -592,6 +889,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       progress,
       settings,
       daily,
+      groups,
       syncedIds,
       cloudSyncing,
       deleteJobs,
@@ -599,6 +897,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       showToast,
       addBooks,
       removeBook,
+      updateBookMeta,
+      addGroup,
+      renameGroup,
+      deleteGroup,
       getBook,
       saveProgress,
       addReadingTime,

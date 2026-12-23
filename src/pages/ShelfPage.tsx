@@ -1,7 +1,10 @@
-import { ChevronRight, FileUp, Loader2, Plus, Search, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { FileUp, Loader2, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import BookCover from '@/components/BookCover';
+import BookActionMenu, { type BookMenuAnchor } from '@/components/BookActionMenu';
+import BookTile from '@/components/BookTile';
+import CategoryPickerSheet from '@/components/CategoryPickerSheet';
+import PromptSheet from '@/components/PromptSheet';
 import Sheet from '@/components/Sheet';
 import TabBar from '@/components/TabBar';
 import { useBookImport } from '@/lib/import';
@@ -9,15 +12,36 @@ import { useLibrary } from '@/lib/store';
 import type { BookMeta } from '@/lib/types';
 
 export default function ShelfPage() {
-  const { books, progress, syncedIds, removeBook } = useLibrary();
+  const {
+    books,
+    groups,
+    progress,
+    syncedIds,
+    removeBook,
+    updateBookMeta,
+    addGroup,
+    showToast,
+  } = useLibrary();
   const { busy, importFiles } = useBookImport();
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [searching, setSearching] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [menu, setMenu] = useState<BookMenuAnchor | null>(null);
+  const [categoryBook, setCategoryBook] = useState<BookMeta | null>(null);
+  const [renameBook, setRenameBook] = useState<BookMeta | null>(null);
+  const [authorBook, setAuthorBook] = useState<BookMeta | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BookMeta | null>(null);
 
   const pressRef = useRef({ timer: 0, longFired: false, x: 0, y: 0 });
+
+  /* 等搜索框展开动画结束再聚焦，键盘不跟动画抢位置 */
+  useEffect(() => {
+    if (!searching) return;
+    const timer = window.setTimeout(() => searchRef.current?.focus(), 300);
+    return () => window.clearTimeout(timer);
+  }, [searching]);
 
   const clearPressTimer = () => {
     if (pressRef.current.timer) {
@@ -40,8 +64,8 @@ export default function ShelfPage() {
       } catch {
         /* 不支持震动就算了 */
       }
-      setDeleteTarget(book);
-    }, 520);
+      setMenu({ book, x: pressRef.current.x, y: pressRef.current.y });
+    }, 480);
   };
 
   const onPressMove = (e: React.PointerEvent) => {
@@ -64,12 +88,51 @@ export default function ShelfPage() {
     navigate(`/read/${id}`);
   };
 
+  const toggleSearch = () => {
+    if (searching) {
+      setKeyword('');
+      setSearching(false);
+    } else {
+      setSearching(true);
+    }
+  };
+
   const confirmDelete = () => {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
     setDeleteTarget(null);
     /* 本地立即移除，云端在后台删；顶部只留一个小悬浮提示，不挡着继续看书/点别的 */
     void removeBook(id);
+  };
+
+  const saveRename = (value: string) => {
+    const target = renameBook;
+    setRenameBook(null);
+    if (!target) return;
+    if (value.trim() && value.trim() !== target.title) {
+      updateBookMeta(target.id, { title: value.trim() });
+      showToast('书名已更新');
+    }
+  };
+
+  const saveAuthor = (value: string) => {
+    const target = authorBook;
+    setAuthorBook(null);
+    if (!target) return;
+    const author = value.trim() || '佚名';
+    if (author !== target.author) {
+      updateBookMeta(target.id, { author });
+      showToast('作者信息已更新');
+    }
+  };
+
+  const chooseGroup = (groupId: string | null) => {
+    const target = categoryBook;
+    setCategoryBook(null);
+    if (!target) return;
+    if ((target.groupId ?? null) === groupId) return;
+    updateBookMeta(target.id, { groupId });
+    showToast(groupId ? '已加入分类' : '已设为未分类');
   };
 
   const sorted = useMemo(() => {
@@ -85,13 +148,7 @@ export default function ShelfPage() {
     );
   }, [sorted, keyword]);
 
-  /* 最近在读的一本，给首页一张“继续阅读” */
-  const current = useMemo(() => {
-    const reading = sorted.filter((b) => (progress[b.id]?.percent ?? 0) > 0.001);
-    return reading[0] ?? sorted[0];
-  }, [sorted, progress]);
-
-  const currentProgress = current ? progress[current.id] : undefined;
+  const groupNames = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
 
   return (
     <div className="safe-top min-h-full pb-[86px]">
@@ -99,26 +156,16 @@ export default function ShelfPage() {
         <div>
           <h1 className="font-serif text-[26px] leading-none font-semibold tracking-[0.02em]">书架</h1>
           <p className="mt-2 text-[11px] text-muted">
-            {books.length ? `共 ${books.length} 本 · 长按可删除` : '一本书都还没有'}
+            {books.length ? `共 ${books.length} 本` : '一本书都还没有'}
           </p>
         </div>
         <div className="flex items-center gap-1 pb-0.5">
           <button
-            className="tap-scale rounded-full p-2 text-ink-2"
+            className={`tap-scale rounded-full p-2 ${searching ? 'text-accent' : 'text-ink-2'}`}
             aria-label="搜索"
-            onClick={() => {
-              setSearching((v) => !v);
-              setKeyword('');
-            }}
+            onClick={toggleSearch}
           >
             <Search size={20} strokeWidth={1.9} />
-          </button>
-          <button
-            className="tap-scale rounded-full p-2 text-ink-2"
-            aria-label="导入"
-            onClick={() => fileRef.current?.click()}
-          >
-            <Plus size={22} strokeWidth={1.9} />
           </button>
         </div>
       </header>
@@ -135,85 +182,92 @@ export default function ShelfPage() {
         }}
       />
 
-      {!searching ? (
-        <button
-          onClick={() => fileRef.current?.click()}
-          disabled={busy}
-          className="tap-scale mx-5 mb-5 flex w-[calc(100%-40px)] items-center gap-3.5 rounded-2xl bg-gradient-to-br from-[#eef2ff] to-[#f7f8fb] p-4 text-left ring-1 ring-[#e2e8ff]"
-        >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-accent shadow-sm">
-            {busy ? <Loader2 size={19} className="animate-spin" /> : <FileUp size={19} strokeWidth={1.9} />}
-          </div>
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-medium">从本地导入</div>
-            <div className="mt-0.5 text-[11px] text-muted">支持 txt / epub / md / html / fb2 / docx</div>
-          </div>
-        </button>
-      ) : null}
-
-      {searching ? (
-        <div className="px-5 pb-4">
-          <input
-            autoFocus
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜书名、作者"
-            className="w-full rounded-xl bg-white px-3.5 py-2.5 text-[13px] outline-none ring-1 ring-line focus:ring-accent/40"
-          />
+      {/* 本地导入卡片：上下收窄一点，别占太多地方；搜索时平滑收起 */}
+      <div
+        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+          searching ? 'pointer-events-none grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'
+        }`}
+      >
+        <div className="overflow-hidden">
+          <button
+            onClick={() => fileRef.current?.click()}
+            disabled={busy}
+            className="tap-scale mx-5 mb-3.5 flex w-[calc(100%-40px)] items-center gap-3 rounded-xl bg-gradient-to-br from-[#eef2ff] to-[#f7f8fb] px-3.5 py-2.5 text-left ring-1 ring-[#e2e8ff]"
+          >
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-white text-accent shadow-sm">
+              {busy ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <FileUp size={16} strokeWidth={1.9} />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[12.5px] leading-tight font-medium">从本地导入</div>
+              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted">
+                支持 txt / epub / md / html / fb2 / docx
+              </div>
+            </div>
+          </button>
         </div>
-      ) : null}
+      </div>
 
-      {current && !searching ? (
-        <button
-          onClick={() => navigate(`/read/${current.id}`)}
-          className="tap-scale mx-5 mb-6 flex w-[calc(100%-40px)] items-center gap-3.5 rounded-2xl bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(20,24,33,0.04),0_10px_26px_-16px_rgba(20,24,33,0.35)]"
-        >
-          <BookCover title={current.title} author={current.author} hue={current.hue} width={48} />
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] tracking-[0.16em] text-accent">继续阅读</div>
-            <div className="mt-1 truncate font-serif text-[15px] font-medium">{current.title}</div>
-            <div className="mt-0.5 truncate text-[11px] text-muted">
-              {currentProgress
-                ? `已读 ${Math.max(1, Math.round(currentProgress.percent * 100))}% · ${current.chapters} 章`
-                : `还没开始 · 共 ${current.chapters} 章`}
+      {/* 搜索框：展开/收起用网格行高做过渡，书是跟着滑上去的，不会突然一跳 */}
+      <div
+        aria-hidden={!searching}
+        style={{ pointerEvents: searching ? 'auto' : 'none' }}
+        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+          searching ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+        }`}
+      >
+        <div className="overflow-hidden">
+          <div className="px-5 pb-4">
+            <div className="relative">
+              <Search
+                size={15}
+                strokeWidth={1.9}
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted"
+              />
+              <input
+                ref={searchRef}
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                tabIndex={searching ? 0 : -1}
+                placeholder="搜书名、作者"
+                className="w-full rounded-xl bg-white py-2.5 pr-8 pl-8 text-[13px] outline-none ring-1 ring-line placeholder:text-muted/60 focus:ring-accent/40"
+              />
+              {keyword ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setKeyword('')}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-1 text-muted"
+                >
+                  <X size={13} strokeWidth={2} />
+                </button>
+              ) : null}
             </div>
           </div>
-          <ChevronRight size={17} className="shrink-0 text-muted" />
-        </button>
-      ) : null}
+        </div>
+      </div>
 
       {shown.length ? (
         <div className="grid grid-cols-3 gap-x-4 gap-y-6 px-5">
           {shown.map((book) => {
             const pct = Math.round((progress[book.id]?.percent ?? 0) * 100);
             return (
-              <button
+              <BookTile
                 key={book.id}
-                className="tap-scale flex touch-manipulation flex-col items-start select-none"
+                book={book}
+                synced={Boolean(syncedIds[book.id])}
+                badge={book.groupId ? groupNames.get(book.groupId) : undefined}
+                subtitle={book.source === 'builtin' ? '样书' : pct > 0 ? `读至 ${pct}%` : '未读'}
                 onClick={() => openBook(book.id)}
                 onPointerDown={(e) => onPressStart(e, book)}
                 onPointerMove={onPressMove}
                 onPointerUp={onPressEnd}
                 onPointerCancel={onPressEnd}
                 onPointerLeave={onPressEnd}
-                onContextMenu={(e) => e.preventDefault()}
-              >
-                <BookCover
-                  title={book.title}
-                  author={book.author}
-                  hue={book.hue}
-                  width={90}
-                  synced={Boolean(syncedIds[book.id])}
-                  className="w-full"
-                  style={{ width: '100%', height: 'auto', aspectRatio: '3 / 4' }}
-                />
-                <div className="mt-2 line-clamp-1 w-full text-left text-[12.5px] leading-tight font-medium">
-                  {book.title}
-                </div>
-                <div className="mt-0.5 text-[10.5px] text-muted">
-                  {book.source === 'builtin' ? '样书' : pct > 0 ? `读至 ${pct}%` : '未读'}
-                </div>
-              </button>
+              />
             );
           })}
         </div>
@@ -239,6 +293,49 @@ export default function ShelfPage() {
         <div className="px-5 py-16 text-center text-[12.5px] text-muted">没有匹配的书</div>
       )}
 
+      {/* 长按菜单：分类 / 改名 / 作者 / 删除 */}
+      <BookActionMenu
+        anchor={menu}
+        onClose={() => setMenu(null)}
+        onCategory={(book) => setCategoryBook(book)}
+        onRename={(book) => setRenameBook(book)}
+        onAuthor={(book) => setAuthorBook(book)}
+        onDelete={(book) => setDeleteTarget(book)}
+      />
+
+      <CategoryPickerSheet
+        open={categoryBook !== null}
+        book={categoryBook}
+        groups={groups}
+        onClose={() => setCategoryBook(null)}
+        onSelect={chooseGroup}
+        onCreate={addGroup}
+      />
+
+      <PromptSheet
+        open={renameBook !== null}
+        title="修改书名"
+        placeholder="输入书名"
+        initialValue={renameBook?.title ?? ''}
+        maxLength={40}
+        confirmText="保存"
+        onClose={() => setRenameBook(null)}
+        onConfirm={saveRename}
+      />
+
+      <PromptSheet
+        open={authorBook !== null}
+        title="作者信息"
+        hint="添加或修改这本书的作者，留空会显示为佚名"
+        placeholder="输入作者名字"
+        initialValue={authorBook && authorBook.author !== '佚名' ? authorBook.author : ''}
+        maxLength={24}
+        required={false}
+        confirmText="保存"
+        onClose={() => setAuthorBook(null)}
+        onConfirm={saveAuthor}
+      />
+
       <Sheet
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
@@ -258,7 +355,7 @@ export default function ShelfPage() {
             </button>
             <button
               onClick={confirmDelete}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#c4534a] py-3 text-[13px] font-medium text-white"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#e0483e] py-3 text-[13px] font-medium text-white"
             >
               <Trash2 size={15} />
               删除

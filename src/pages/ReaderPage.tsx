@@ -39,6 +39,15 @@ const FONT_OPTIONS: [ReaderSettings['font'], string][] = [
   ['xihei', '新晰黑'],
 ];
 
+const PAGE_TURN_OPTIONS: [ReaderSettings['pageTurn'], string][] = [
+  ['slide', '滑动'],
+  ['fade', '淡入'],
+  ['none', '无动画'],
+];
+
+/** 翻页动画时长：滑动比原来轻快一点 */
+const PAGE_TURN_MS = 150;
+
 const THEMES = {
   paper: { bg: '#f6efdf', text: '#2f2a22', sub: '#9a907d', line: 'rgba(47,42,34,0.12)', accent: '#a07c59' },
   white: { bg: '#ffffff', text: '#1b1e23', sub: '#9aa0a8', line: 'rgba(27,30,35,0.1)', accent: '#8f7358' },
@@ -269,13 +278,17 @@ export default function ReaderPage() {
 
   const playAnim = (dir: 1 | -1) => {
     if (!pages.length) return;
-    /* 新页从侧边滑入，旧页不留在下面，避免两层文字叠在一起 */
+    if (settings.pageTurn === 'none') {
+      clearAnim();
+      return;
+    }
+    /* 新页从侧边滑入 / 淡入，旧页不留在下面，避免两层文字叠在一起 */
     setAnim({ dir });
     if (animTimer.current) window.clearTimeout(animTimer.current);
     animTimer.current = window.setTimeout(() => {
       animTimer.current = null;
       setAnim(null);
-    }, 220);
+    }, PAGE_TURN_MS + 25);
   };
 
   const goNext = useCallback(() => {
@@ -291,7 +304,7 @@ export default function ReaderPage() {
       showToast('已经是最后一页了');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, page, pages, chapter, showToast]);
+  }, [book, page, pages, chapter, showToast, settings.pageTurn]);
 
   const goPrev = useCallback(() => {
     if (!book) return;
@@ -306,7 +319,7 @@ export default function ReaderPage() {
       showToast('已经是第一页了');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, page, chapter, pagesOf, showToast]);
+  }, [book, page, chapter, pagesOf, showToast, settings.pageTurn]);
 
   /* 选中的内置字体要等文件加载完再排版，否则量出来的是回退字体的宽度 */
   useEffect(() => {
@@ -452,9 +465,12 @@ export default function ReaderPage() {
             className="reader-page absolute inset-0 z-[1]"
             style={{
               background: theme.bg,
-              animation: anim
-                ? `page-in-${anim.dir > 0 ? 'next' : 'prev'} 200ms cubic-bezier(0.22,0.61,0.36,1)`
-                : undefined,
+              animation:
+                !anim || settings.pageTurn === 'none'
+                  ? undefined
+                  : settings.pageTurn === 'fade'
+                    ? `page-fade-in ${PAGE_TURN_MS}ms ease-out`
+                    : `page-in-${anim.dir > 0 ? 'next' : 'prev'} ${PAGE_TURN_MS}ms cubic-bezier(0.22,0.61,0.36,1)`,
             }}
           >
             {current ? renderSlices(current.slices) : null}
@@ -472,14 +488,6 @@ export default function ReaderPage() {
           {pageText} · {Math.round(percent * 100)}%
         </span>
       </div>
-
-      {/* 亮度压暗 */}
-      {settings.dim > 0 ? (
-        <div
-          className="pointer-events-none fixed inset-0 z-20"
-          style={{ background: '#000', opacity: settings.dim * 0.6 }}
-        />
-      ) : null}
 
       {/* 顶栏 */}
       <div
@@ -747,21 +755,31 @@ export default function ReaderPage() {
             </div>
           </Section>
 
-          <Section label="亮度" sub={settings.dim === 0 ? '最亮' : `${Math.round((1 - settings.dim * 0.6) * 100)}%`}>
-            <div className="w-[48%] max-w-[165px]">
-              <input
-                type="range"
-                min={0}
-                max={90}
-                value={Math.round(settings.dim * 100)}
-                onChange={(e) => updateSettings({ dim: Number(e.target.value) / 100 })}
-                className="brightness-range block h-[3px] w-full appearance-none rounded-full"
-                style={{
-                  background: `linear-gradient(90deg, ${theme.accent} ${
-                    settings.dim * 100
-                  }%, ${theme.line} ${settings.dim * 100}%)`,
-                }}
-              />
+          <Section label="翻页方式">
+            <div className="flex gap-2">
+              {PAGE_TURN_OPTIONS.map(([key, label]) => {
+                const active = settings.pageTurn === key;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => updateSettings({ pageTurn: key })}
+                    className="h-9 flex-1 rounded-lg text-[12px] transition-colors"
+                    style={{
+                      background: active
+                        ? night
+                          ? 'rgba(255,255,255,0.14)'
+                          : '#eef1fb'
+                        : night
+                          ? 'rgba(255,255,255,0.05)'
+                          : '#f7f8fa',
+                      color: active ? (night ? '#e6e8ea' : '#2b5ce6') : theme.sub,
+                      fontWeight: active ? 500 : 400,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </Section>
         </div>

@@ -260,6 +260,29 @@
     transform: translateX(0);
   }
 }
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 长按菜单：像 iPad 那种白底圆角浮层，从按压位置轻轻弹出 */
+@keyframes context-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.context-menu {
+  animation: context-pop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
 
 /* 更新进度条：检查中的那一段来回滑 */
 @keyframes update-bar {
@@ -300,9 +323,3 @@ input[type='range']::-webkit-slider-thumb {
     0 2px 5px rgba(0, 0, 0, 0.26);
 }
 
-/* 亮度滑块：窄一点、短一点 */
-.brightness-range::-webkit-slider-thumb {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-}
