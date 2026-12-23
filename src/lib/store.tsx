@@ -78,7 +78,20 @@ export type AddBookInput = {
 const LibraryContext = createContext<Ctx | null>(null);
 
 export function LibraryProvider({ children }: { children: ReactNode }) {
-  const [books, setBooks] = useState<BookMeta[]>(() => read<BookMeta[]>(LIB_KEY, []));
+  const [books, setBooks] = useState<BookMeta[]>(() => {
+    const list = read<BookMeta[]>(LIB_KEY, []);
+    /* 1.1.0 改名 Read：老书架里内置样书的作者还存着旧名字，顺手换掉 */
+    let renamed = false;
+    const fixed = list.map((b) => {
+      if (b.source === 'builtin' && b.author === '拾页原创') {
+        renamed = true;
+        return { ...b, author: 'Read 原创' };
+      }
+      return b;
+    });
+    if (renamed) write(LIB_KEY, fixed);
+    return fixed;
+  });
   const [progress, setProgress] = useState<Record<string, Progress>>(() =>
     read<Record<string, Progress>>(PROG_KEY, {}),
   );
