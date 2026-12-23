@@ -28,7 +28,7 @@ function base64ToBuffer(base64: string): ArrayBuffer {
 
 /** 从原生取一次外部打开的文件；没有就返回 null */
 export async function consumeIncomingFile(): Promise<File | null> {
-  if (!Capacitor.isNativePlatform()) return null;
+  if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('IncomingFile')) return null;
   const payload = await IncomingFile.consume();
   if (payload?.error) throw new Error(payload.error);
   if (!payload?.data) return null;

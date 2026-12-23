@@ -87,6 +87,11 @@ function IncomingFileHandler() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isPluginAvailable('IncomingFile')) {
+      // 当前跑的是旧安装包（热更新只换网页，不会补原生插件和 intent-filter）
+      showToast('需要安装最新版 Read APK，才能从其他应用打开文件');
+      return;
+    }
     let disposed = false;
     let listener: PluginListenerHandle | undefined;
 
