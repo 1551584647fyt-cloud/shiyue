@@ -36,7 +36,7 @@ export type Progress = {
 export type ReaderSettings = {
   fontSize: number;
   lineHeight: number;
-  font: 'serif' | 'sans' | 'kai';
+  font: 'serif' | 'sans' | 'kai' | 'wenkai' | 'fangsong' | 'mincho' | 'zhisong' | 'xihei';
   theme: 'paper' | 'white' | 'green' | 'night';
   dim: number;
 };

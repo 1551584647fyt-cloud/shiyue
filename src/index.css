@@ -15,6 +15,42 @@
   font-weight: 400;
   font-display: swap;
 }
+/* 五款新增阅读字体：霞鹜文楷 / 朱雀仿宋 / 汇文明朝体 / 霞鹜新致宋 / 霞鹜新晰黑 */
+@font-face {
+  font-family: 'Read WenKai';
+  src: url('./assets/fonts/read-wenkai.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Read FangSong';
+  src: url('./assets/fonts/read-fangsong.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Read Mincho';
+  src: url('./assets/fonts/read-mincho.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Read ZhiSong';
+  src: url('./assets/fonts/read-zhisong.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Read XiHei';
+  src: url('./assets/fonts/read-xihei.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
 
 @theme {
   --color-paper: #f6f7f9;
@@ -173,23 +209,26 @@
   animation: fade-in 0.2s ease;
 }
 
-@keyframes toast-in {
+@keyframes toast-fade {
   0% {
     opacity: 0;
-    transform: translate(-50%, 8px);
+    transform: translateY(8px) scale(0.98);
   }
-  12%,
-  88% {
+  15% {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, 0);
+    transform: translateY(-4px) scale(1);
   }
 }
 .toast {
-  animation: toast-in 1.8s ease forwards;
+  animation: toast-fade 2s ease both;
 }
 
 /* ── 翻页 ───────────────────────────────────────────── */

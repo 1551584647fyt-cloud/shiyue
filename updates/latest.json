@@ -1,7 +1,7 @@
 {
-  "version": "1.2.2",
-  "url": "https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs/updates/bundle-202612231604.zip",
-  "size": 4378549,
-  "sha256": "7c806b6e4877e9f32564d888f7196a9bc642f4681fe49de9e8f710fa0b023c55",
-  "notes": "Read v1.2.2：内置 Read 专用 Supabase 云端（打开即自动同步，表按同步码 RLS 保护）；1.1.0 老版本从这里桥接一次，1.2.0+ 走线上站点清单"
+  "version": "202612231648",
+  "appVersion": "1.2.3",
+  "url": "https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs/updates/bundle-202612231648.zip",
+  "checksum": "8ea7e5a5aa374135a524d68c5ea1f05e6348c3c55a66593ab9582813474557bd",
+  "builtAt": "2026-12-23T08:56:13.224Z"
 }

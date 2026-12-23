@@ -4,19 +4,40 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Sheet from '@/components/Sheet';
 import { chapterStarts, pageAtOffset, paginate, type Page, type Slice } from '@/lib/paginate';
 import { formatDuration, todayKey, useLibrary } from '@/lib/store';
-import type { Book } from '@/lib/types';
+import type { Book, ReaderSettings } from '@/lib/types';
 
-const FONTS: Record<string, string> = {
+const FONTS: Record<ReaderSettings['font'], string> = {
   serif: "'Read Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif",
   sans: "var(--font-sans)",
   kai: "'Read Kai', 'Kaiti SC', 'STKaiti', 'KaiTi', 'Songti SC', cursive",
+  wenkai: "'Read WenKai', 'Read Serif', 'Songti SC', serif",
+  fangsong: "'Read FangSong', 'Read Serif', 'FangSong', 'STFangsong', serif",
+  mincho: "'Read Mincho', 'Read Serif', 'Songti SC', serif",
+  zhisong: "'Read ZhiSong', 'Read Serif', 'Songti SC', serif",
+  xihei: "'Read XiHei', 'Read WenKai', 'PingFang SC', 'Noto Sans CJK SC', sans-serif",
 };
 
 const FONT_FAMILY_NAMES: Record<string, string> = {
   serif: 'Read Serif',
   sans: '',
   kai: 'Read Kai',
+  wenkai: 'Read WenKai',
+  fangsong: 'Read FangSong',
+  mincho: 'Read Mincho',
+  zhisong: 'Read ZhiSong',
+  xihei: 'Read XiHei',
 };
+
+const FONT_OPTIONS: [ReaderSettings['font'], string][] = [
+  ['serif', '宋体'],
+  ['sans', '黑体'],
+  ['kai', '楷体'],
+  ['wenkai', '霞鹜文楷'],
+  ['fangsong', '朱雀仿宋'],
+  ['mincho', '汇文明朝'],
+  ['zhisong', '新致宋'],
+  ['xihei', '新晰黑'],
+];
 
 const THEMES = {
   paper: { bg: '#f6efdf', text: '#2f2a22', sub: '#9a907d', line: 'rgba(47,42,34,0.12)' },
@@ -41,6 +62,7 @@ export default function ReaderPage() {
   const [sheet, setSheet] = useState<'toc' | 'settings' | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [fontTick, setFontTick] = useState(0);
+  const [positionRestored, setPositionRestored] = useState(false);
   const [counts, setCounts] = useState<{
     key: string;
     counts: number[];
@@ -76,10 +98,13 @@ export default function ReaderPage() {
       if (Number.isFinite(c) && params.get('c') !== null) {
         setChapter(clamp(c, 0, b.chapterList.length - 1));
         setPage(0);
+        setPositionRestored(true);
       } else if (saved) {
         setChapter(clamp(saved.chapter, 0, b.chapterList.length - 1));
         setPage(0);
         pendingOffset.current = saved.offset;
+      } else {
+        setPositionRestored(true);
       }
     });
   }, [getBook, id, params]);
@@ -133,8 +158,10 @@ export default function ReaderPage() {
   useEffect(() => {
     if (!pages.length) return;
     if (pendingOffset.current !== null) {
-      setPage(pageAtOffset(pages, pendingOffset.current));
+      const target = pageAtOffset(pages, pendingOffset.current);
       pendingOffset.current = null;
+      setPage(target);
+      setPositionRestored(true);
       return;
     }
     if (styleKeyRef.current !== styleKey) {
@@ -214,7 +241,7 @@ export default function ReaderPage() {
 
   /* ── 存进度 ─────────────────────────────────────── */
   useEffect(() => {
-    if (!book || !pages.length) return;
+    if (!book || !pages.length || !positionRestored) return;
     saveProgress(book.id, {
       chapter,
       offset: pages[page]?.start ?? 0,
@@ -222,7 +249,7 @@ export default function ReaderPage() {
       seconds: progressRef.current[book.id]?.seconds ?? 0,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book?.id, chapter, page, percent]);
+  }, [book?.id, chapter, page, percent, positionRestored]);
 
   /* ── 记阅读时长：在页面上每 15 秒记一次 ─────────── */
   useEffect(() => {
@@ -663,24 +690,34 @@ export default function ReaderPage() {
             </div>
           </Section>
 
-          <Section label="字体">
-            <div className="flex gap-2">
-              {(
-                [
-                  ['serif', '宋体'],
-                  ['sans', '黑体'],
-                  ['kai', '楷体'],
-                ] as const
-              ).map(([key, label]) => (
-                <Pill
-                  key={key}
-                  night={night}
-                  active={settings.font === key}
-                  onClick={() => updateSettings({ font: key })}
-                >
-                  <span style={{ fontFamily: FONTS[key] }}>{label}</span>
-                </Pill>
-              ))}
+          <Section label="字体" sub="8 款内置字体">
+            <div className="grid grid-cols-4 gap-2">
+              {FONT_OPTIONS.map(([key, label]) => {
+                const active = settings.font === key;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => updateSettings({ font: key })}
+                    className="rounded-xl py-2.5 text-[11.5px] transition-colors"
+                    style={{
+                      background: active
+                        ? night
+                          ? 'rgba(255,255,255,0.14)'
+                          : '#eef1fb'
+                        : night
+                          ? 'rgba(255,255,255,0.05)'
+                          : '#f7f8fa',
+                      color: active ? (night ? '#e6e8ea' : '#2b5ce6') : undefined,
+                      boxShadow: active
+                        ? `inset 0 0 0 1px ${night ? 'rgba(255,255,255,0.18)' : 'rgba(43,92,230,0.28)'}`
+                        : undefined,
+                      fontFamily: FONTS[key],
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </Section>
 

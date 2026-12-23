@@ -1,10 +1,9 @@
-import { ChevronRight, Clock3, Cloud, RefreshCw, Trash2, User } from 'lucide-react';
+import { ChevronRight, Clock3, Cloud, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import CloudSyncSheet from '@/components/CloudSyncSheet';
 import TabBar from '@/components/TabBar';
 import UpdateSheet from '@/components/UpdateSheet';
 import { formatSyncTime, loadCloudConfig, type CloudConfig } from '@/lib/cloud';
-import { bookDb } from '@/lib/db';
 import { formatDuration, todayKey, useLibrary } from '@/lib/store';
 import { useUpdateProgress } from '@/lib/useUpdateProgress';
 import { APP_VERSION, BUILD_STAMP, formatBuildStamp } from '@/lib/version';
@@ -57,34 +56,13 @@ export default function MePage() {
     return { today, week, total, reading, done };
   }, [daily, books, progress]);
 
-  const clearAll = async () => {
-    if (!window.confirm('清空书架和全部阅读进度？这个操作没法撤销。')) return;
-    await bookDb.clear();
-    ['shiyue:library', 'shiyue:progress', 'shiyue:daily', 'shiyue:seeded', 'shiyue:cloud-synced'].forEach(
-      (k) => localStorage.removeItem(k),
-    );
-    location.reload();
-  };
-
   return (
     <div className="safe-top min-h-full pb-[86px]">
       <header className="px-5 pt-1 pb-4">
         <h1 className="font-serif text-[26px] leading-none font-semibold tracking-[0.02em]">我的</h1>
       </header>
 
-      <div className="mx-5 flex items-center gap-3.5 rounded-2xl bg-white p-4">
-        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-[#41639e] to-[#22314d] text-white">
-          <User size={22} strokeWidth={1.8} />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[15px] font-medium">本地读者</div>
-          <div className="mt-0.5 text-[11px] text-muted">
-            {cloud ? '书和阅读进度已开启云端同步' : '书和进度都存在这台设备上'}
-          </div>
-        </div>
-      </div>
-
-      <div className="mx-5 mt-4 rounded-2xl bg-white p-4">
+      <div className="mx-5 rounded-2xl bg-white p-4">
         <div className="flex items-center gap-1.5 text-[11px] text-muted">
           <Clock3 size={13} strokeWidth={1.9} /> 阅读时长
         </div>
@@ -118,12 +96,6 @@ export default function MePage() {
           label="检查更新"
           value={updateLabel}
           onClick={() => setUpdateOpen(true)}
-        />
-        <Row
-          icon={<Trash2 size={16} strokeWidth={1.9} />}
-          label="清空书架与进度"
-          danger
-          onClick={() => void clearAll()}
         />
       </div>
 

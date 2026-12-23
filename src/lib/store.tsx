@@ -72,7 +72,9 @@ type Ctx = {
   daily: Record<string, number>;
   syncedIds: Record<string, number>;
   cloudSyncing: boolean;
-  toast: string | null;
+  /** 正在后台从云端删除的书（悬浮小窗展示，不阻塞操作） */
+  deleteJobs: { id: string; title: string }[];
+  toast: { id: number; text: string } | null;
   showToast: (msg: string) => void;
   addBooks: (input: AddBookInput[]) => Promise<string[]>;
   removeBook: (id: string) => Promise<void>;
@@ -122,10 +124,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   );
   const [syncedIds, setSyncedIds] = useState<Record<string, number>>(() => loadSyncedIds());
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [deleteJobs, setDeleteJobs] = useState<{ id: string; title: string }[]>([]);
   const [ready, setReady] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const cache = useRef(new Map<string, Book>());
   const toastTimer = useRef<number | null>(null);
+  const toastSeq = useRef(0);
   const booksRef = useRef(books);
   const progressRef = useRef(progress);
   booksRef.current = books;
@@ -138,9 +142,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   );
 
   const showToast = useCallback((msg: string) => {
-    setToast(msg);
+    setToast({ id: ++toastSeq.current, text: msg });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 1800);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2000);
   }, []);
 
   /* 封面小勾跟着 localStorage 里的已同步书目走 */
@@ -400,6 +404,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const removeBook = useCallback(
     async (id: string) => {
       const title = booksRef.current.find((b) => b.id === id)?.title;
+      /* 本地先删干净，书架立刻更新；云端删除放到后台，用顶部小悬浮窗提示进度，不挡着做别的事 */
       await bookDb.remove(id);
       cache.current.delete(id);
       setBooks((prev) => {
@@ -427,18 +432,30 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       }
 
       const deletedAt = Date.now();
+      /* 先记下待删标记：就算云端这次没删成功，或者 App 被关掉，下次同步也会补删，不会又同步回来 */
       addPendingDelete(id, deletedAt);
-      try {
-        await cloudDeleteBook(config, id);
-        await cloudWriteTombstone(config, id, deletedAt);
-        removePendingDelete(id);
-        showToast(title ? `已删除《${title}》（本地和云端都删了）` : '已删除');
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : '云端删除失败';
-        saveCloudConfig({ ...config, lastError: `删除云端副本失败：${msg}` });
-        showToast('已从本地删除，云端没删成功，下次同步会补删');
-        scheduleAutoSync(8000);
-      }
+      setDeleteJobs((prev) =>
+        prev.some((job) => job.id === id) ? prev : [...prev, { id, title: title ?? '未命名' }],
+      );
+
+      void (async () => {
+        try {
+          await Promise.all([
+            cloudDeleteBook(config, id),
+            cloudWriteTombstone(config, id, deletedAt),
+          ]);
+          removePendingDelete(id);
+          showToast(title ? `已删除《${title}》` : '已删除');
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : '云端删除失败';
+          const current = loadCloudConfig();
+          if (current) saveCloudConfig({ ...current, lastError: `删除云端副本失败：${msg}` });
+          showToast('已从本地删除，云端稍后自动补删');
+          scheduleAutoSync(8000);
+        } finally {
+          setDeleteJobs((prev) => prev.filter((job) => job.id !== id));
+        }
+      })();
     },
     [scheduleAutoSync, showToast],
   );
@@ -453,8 +470,30 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const saveProgress = useCallback(
     (id: string, next: Omit<Progress, 'updatedAt'>) => {
-      setProgress((prev) => {
-        const merged = { ...prev, [id]: { ...next, updatedAt: Date.now() } };
+      const prev = progressRef.current[id];
+      /* 位置没变就不写：打开书时自动恢复的页码不算「阅读进度有变化」，别因此触发同步 */
+      if (prev) {
+        if (
+          prev.chapter === next.chapter &&
+          Math.abs(prev.offset - next.offset) < 0.5 &&
+          Math.abs(prev.percent - next.percent) < 0.0005
+        ) {
+          return;
+        }
+      } else if (next.chapter === 0 && next.offset < 0.5 && next.percent < 0.0005) {
+        return;
+      }
+      setProgress((p) => {
+        const cur = p[id];
+        if (
+          cur &&
+          cur.chapter === next.chapter &&
+          Math.abs(cur.offset - next.offset) < 0.5 &&
+          Math.abs(cur.percent - next.percent) < 0.0005
+        ) {
+          return p;
+        }
+        const merged = { ...p, [id]: { ...next, updatedAt: Date.now() } };
         write(PROG_KEY, merged);
         return merged;
       });
@@ -506,16 +545,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     void boot();
   }, [addBooks]);
 
-  /* 启动 2.5 秒后悄悄同步一次，之后每次回到前台也补一次 */
+  /* 启动 2.5 秒后悄悄同步一次；自动同步只在打开 App、导入新书、删书、阅读进度变化时触发，
+     回到前台不再额外同步 */
   useEffect(() => {
     if (!ready) return;
     scheduleAutoSync(2500);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') scheduleAutoSync(1200);
-    };
-    document.addEventListener('visibilitychange', onVisible);
     return () => {
-      document.removeEventListener('visibilitychange', onVisible);
       if (syncTimer.current) window.clearTimeout(syncTimer.current);
     };
   }, [ready, scheduleAutoSync]);
@@ -529,6 +564,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       daily,
       syncedIds,
       cloudSyncing,
+      deleteJobs,
       toast,
       showToast,
       addBooks,
@@ -547,6 +583,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       daily,
       syncedIds,
       cloudSyncing,
+      deleteJobs,
       toast,
       showToast,
       addBooks,
@@ -569,8 +606,9 @@ export function useLibrary(): Ctx {
 }
 
 export function formatDuration(seconds: number): string {
-  const m = Math.round(seconds / 60);
-  if (m < 1) return seconds > 0 ? '不到 1 分钟' : '0 分钟';
+  /* 向下取整：不到 1 分钟就是 0 分钟，1 分 50 秒显示 1 分钟 */
+  const m = Math.floor(seconds / 60);
+  if (m < 1) return '0 分钟';
   if (m < 60) return `${m} 分钟`;
   const h = Math.floor(m / 60);
   const rest = m % 60;

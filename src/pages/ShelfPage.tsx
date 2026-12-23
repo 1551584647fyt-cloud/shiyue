@@ -16,7 +16,6 @@ export default function ShelfPage() {
   const [searching, setSearching] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<BookMeta | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const pressRef = useRef({ timer: 0, longFired: false, x: 0, y: 0 });
 
@@ -62,18 +61,15 @@ export default function ShelfPage() {
       pressRef.current.longFired = false;
       return;
     }
-    navigate(`/book/${id}`);
+    navigate(`/read/${id}`);
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTarget || deleting) return;
-    setDeleting(true);
-    try {
-      await removeBook(deleteTarget.id);
-      setDeleteTarget(null);
-    } finally {
-      setDeleting(false);
-    }
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleteTarget(null);
+    /* 本地立即移除，云端在后台删；顶部只留一个小悬浮提示，不挡着继续看书/点别的 */
+    void removeBook(id);
   };
 
   const sorted = useMemo(() => {
@@ -169,7 +165,7 @@ export default function ShelfPage() {
 
       {current && !searching ? (
         <button
-          onClick={() => navigate(`/book/${current.id}`)}
+          onClick={() => navigate(`/read/${current.id}`)}
           className="tap-scale mx-5 mb-6 flex w-[calc(100%-40px)] items-center gap-3.5 rounded-2xl bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(20,24,33,0.04),0_10px_26px_-16px_rgba(20,24,33,0.35)]"
         >
           <BookCover title={current.title} author={current.author} hue={current.hue} width={48} />
@@ -245,9 +241,7 @@ export default function ShelfPage() {
 
       <Sheet
         open={deleteTarget !== null}
-        onClose={() => {
-          if (!deleting) setDeleteTarget(null);
-        }}
+        onClose={() => setDeleteTarget(null)}
         title="删除这本书？"
         maxHeight="56vh"
       >
@@ -257,19 +251,17 @@ export default function ShelfPage() {
           </p>
           <div className="mt-5 flex gap-2.5">
             <button
-              disabled={deleting}
               onClick={() => setDeleteTarget(null)}
-              className="flex-1 rounded-xl bg-paper py-3 text-[13px] font-medium text-ink-2 disabled:opacity-50"
+              className="flex-1 rounded-xl bg-paper py-3 text-[13px] font-medium text-ink-2"
             >
               取消
             </button>
             <button
-              disabled={deleting}
-              onClick={() => void confirmDelete()}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#c4534a] py-3 text-[13px] font-medium text-white disabled:opacity-50"
+              onClick={confirmDelete}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#c4534a] py-3 text-[13px] font-medium text-white"
             >
-              {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
-              {deleting ? '删除中…' : '删除'}
+              <Trash2 size={15} />
+              删除
             </button>
           </div>
         </div>
