@@ -1,0 +1,227 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-paper: #f6f7f9;
+  --color-card: #ffffff;
+  --color-ink: #15181d;
+  --color-ink-2: #4a5058;
+  --color-muted: #8b919b;
+  --color-line: #ecedf0;
+  --color-accent: #2b5ce6;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei',
+    'Helvetica Neue', Arial, sans-serif;
+  --font-serif: 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'STSong', 'SimSun', serif;
+  --font-kai: 'Kaiti SC', 'STKaiti', 'KaiTi', 'Songti SC', serif;
+}
+
+/* 基础样式放进 base 层：否则无层级的规则会盖掉 Tailwind 的 utilities
+   （之前按钮的 bg-accent / text-[11.5px] 全被 button{font:inherit} 按住了） */
+@layer base {
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    /* 别用 overflow-x: hidden —— 会把纵向触摸滚动一起掐掉 */
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  input {
+    font: inherit;
+  }
+}
+
+/* 顶部/底部安全区：安卓全面屏别让状态栏压住标题 */
+.safe-top {
+  padding-top: max(env(safe-area-inset-top), 10px);
+}
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 8px);
+}
+
+/* 细细的滚动条，别再出现一条灰色粗条 */
+.thin-scroll::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgb(0 0 0 / 12%);
+  border-radius: 3px;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── 书籍封面 ─────────────────────── */
+.cover {
+  position: relative;
+  overflow: hidden;
+  border-radius: 4px 8px 8px 4px;
+  box-shadow:
+    0 1px 2px rgb(20 24 33 / 10%),
+    0 6px 14px -6px rgb(20 24 33 / 22%);
+  isolation: isolate;
+}
+.cover::before {
+  /* 书脊 */
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8%;
+  background: linear-gradient(90deg, rgb(0 0 0 / 22%), rgb(255 255 255 / 12%) 60%, rgb(0 0 0 / 6%));
+  z-index: 2;
+}
+.cover::after {
+  /* 纸上的一点光泽 */
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 80% at 80% 0%, rgb(255 255 255 / 22%), transparent 60%);
+  z-index: 1;
+}
+
+.tap-scale {
+  transition:
+    transform 0.16s ease,
+    opacity 0.16s ease;
+}
+.tap-scale:active {
+  transform: scale(0.97);
+}
+
+/* ── 阅读器 ─────────────────────── */
+.reader-page p {
+  margin: 0;
+  text-align: justify;
+  word-break: break-word;
+}
+
+.reader-measure {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: layout style;
+}
+.reader-measure p {
+  margin: 0;
+  text-align: justify;
+  word-break: break-word;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.sheet-up {
+  animation: sheet-up 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.fade-in {
+  animation: fade-in 0.2s ease;
+}
+
+@keyframes toast-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  12%,
+  88% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 0);
+  }
+}
+.toast {
+  animation: toast-in 1.8s ease forwards;
+}
+
+/* ── 翻页 ───────────────────────── */
+@keyframes page-in-next {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes page-out-next {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes page-in-prev {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes page-out-prev {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* 滑块：细轨 + 白色小圆点 */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
