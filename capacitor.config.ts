@@ -3,14 +3,14 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: 'com.fangyuting.shiyue',
   appName: 'Read',
-  webDir: 'dist',
+  webDir: 'dist/native',
   backgroundColor: '#f7f4ec',
   android: {
     adjustMarginsForEdgeToEdge: 'auto',
   },
   plugins: {
     CapacitorUpdater: {
-      // 关掉官方自动更新，只走 self-host 的 GitHub 清单（见 src/lib/updater.ts）
+      // 关掉官方自动更新，只走自己线上站点 updates/ 下的清单（见 src/lib/updater.ts，和手帳同一套）
       autoUpdate: false,
       // 不往 capgo 服务器上报任何数据
       statsUrl: '',

@@ -1,0 +1,25 @@
+{
+  "app": {
+    "id": "app_17mhnf30bjs",
+    "online_url": "https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs"
+  },
+  "build": {
+    "command": [
+      "npm",
+      "run",
+      "build"
+    ],
+    "output": "dist/output",
+    "output_cdn": "dist/output_resource"
+  },
+  "dev": {
+    "command": [
+      "npm",
+      "run",
+      "dev"
+    ],
+    "port": 28321
+  },
+  "stack": "custom-webapp",
+  "version": "0.1.0"
+}

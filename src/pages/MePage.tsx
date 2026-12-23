@@ -1,21 +1,26 @@
 import { ChevronRight, Clock3, Info, RefreshCw, Trash2, User } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import TabBar from '@/components/TabBar';
 import UpdateSheet from '@/components/UpdateSheet';
 import { bookDb } from '@/lib/db';
 import { formatDuration, todayKey, useLibrary } from '@/lib/store';
-import { currentVersion } from '@/lib/updater';
 import { useUpdateProgress } from '@/lib/useUpdateProgress';
+import { APP_VERSION, BUILD_STAMP, formatBuildStamp } from '@/lib/version';
 
 export default function MePage() {
   const { books, progress, daily, settings } = useLibrary();
-  const [version, setVersion] = useState('1.1.0');
   const [updateOpen, setUpdateOpen] = useState(false);
   const up = useUpdateProgress();
-
-  useEffect(() => {
-    void currentVersion().then(setVersion);
-  }, []);
+  const updateLabel =
+    up.phase === 'ready'
+      ? '待重启安装'
+      : up.phase === 'downloading'
+        ? `下载中 ${Math.round(up.percent)}%`
+        : up.phase === 'checking'
+          ? '检查中…'
+          : up.phase === 'installing'
+            ? '准备安装…'
+            : `v${APP_VERSION}`;
 
   const stats = useMemo(() => {
     const today = daily[todayKey()] ?? 0;
@@ -93,7 +98,7 @@ export default function MePage() {
         <Row
           icon={<RefreshCw size={16} strokeWidth={1.9} />}
           label="检查更新"
-          value={up.phase === 'ready' ? '待重启安装' : `v${version}`}
+          value={updateLabel}
           onClick={() => setUpdateOpen(true)}
         />
         <Row
@@ -105,7 +110,8 @@ export default function MePage() {
       </div>
 
       <p className="px-8 py-8 text-center text-[10.5px] leading-relaxed text-muted">
-        Read v{version}
+        Read v{APP_VERSION}
+        {BUILD_STAMP ? ` · 更新于 ${formatBuildStamp()}` : ''}
         <br />
         支持 txt / epub 导入 · 分页阅读 · 字号字体背景可调
       </p>

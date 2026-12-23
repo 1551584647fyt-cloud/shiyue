@@ -1,24 +1,33 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
-/** 内置包版本（gradle versionName），热更包版本在此基础上递增 */
-export const NATIVE_VERSION = '1.1.0';
+/* 热更新清单和压缩包都放在线上站点（妙搭）的 updates/ 下，由 tools/hot-update.mjs 生成、
+   随 lark-cli apps +deploy 一起上线 —— 和手帳同一套模式 */
+const UPDATE_BASE = 'https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs/updates';
 
-/**
- * 更新清单的多个取法，按顺序试，第一个拿到就用。
- * 实测：本机网络下 github.com / raw.githubusercontent / jsdelivr 不通，
- * 只有 api.github.com 稳定可达，所以清单放 GitHub 仓库、用 contents API 读。
- */
-const REPO = '1551584647fyt-cloud/shiyue';
-const API_SOURCES = [
-  `https://api.github.com/repos/${REPO}/contents/updates/latest.json`,
-  `https://raw.githubusercontent.com/${REPO}/main/updates/latest.json`,
-  `https://cdn.jsdelivr.net/gh/${REPO}@main/updates/latest.json`,
-];
+interface IHotUpdateManifest {
+  version: string;
+  url: string;
+  appVersion?: string;
+  /* 压缩包的 SHA-256（小写十六进制），热更新插件下载完要靠它校验，缺了会直接拒收 */
+  checksum?: string;
+}
 
-export type Manifest = { version: string; url: string; sha256?: string; notes?: string };
+export type UpdateStep = 'manifest' | 'download' | 'next';
 
-/* ── 更新进度：后台静默更新和「检查更新」弹层共用这一份 ── */
+export type UpdateCheckResult =
+  | { status: 'web' }
+  | { status: 'latest'; latestVersion: string }
+  | { status: 'ready'; version: string; appVersion?: string }
+  | { status: 'failed'; step: UpdateStep; detail: string };
 
+export interface UpdateDiag {
+  at: number;
+  ok: boolean;
+  text: string;
+}
+
+/* 更新进度：我的页更新弹层和全局浮条都看这一份 */
 export type UpdatePhase =
   | 'idle'
   | 'checking'
@@ -29,27 +38,25 @@ export type UpdatePhase =
 
 export interface UpdateProgress {
   phase: UpdatePhase;
-  /** 0–100，下载时跟着插件事件走，下载完成后固定 100 */
+  /* 0–100，下载时跟着插件事件走，下载完成后固定 100 */
   percent: number;
+  /* 12 位构建戳（热更新比对用）和给人看的版本号，例如 1.2.0 */
   version?: string;
+  appVersion?: string;
   manual: boolean;
   updatedAt: number;
 }
 
-export type UpdateStep = 'manifest' | 'download' | 'next';
-
-export type UpdateCheckResult =
-  | { status: 'web' }
-  | { status: 'latest'; current: string; latestVersion: string }
-  | { status: 'ready'; version: string }
-  | { status: 'failed'; step: UpdateStep; detail: string };
-
-export type SilentUpdateResult = { kind: 'downloaded' | 'completed'; version: string };
-
-const IDLE_PROGRESS: UpdateProgress = { phase: 'idle', percent: 0, manual: false, updatedAt: 0 };
+const IDLE_PROGRESS: UpdateProgress = {
+  phase: 'idle',
+  percent: 0,
+  manual: false,
+  updatedAt: 0,
+};
 
 let progress: UpdateProgress = IDLE_PROGRESS;
 const progressListeners = new Set<() => void>();
+let completedTimer: number | null = null;
 
 export function getUpdateProgress(): UpdateProgress {
   return progress;
@@ -67,6 +74,19 @@ function setProgress(
 ): void {
   progress = { ...next, updatedAt: next.updatedAt ?? Date.now() };
   progressListeners.forEach((listener) => listener());
+  if (completedTimer !== null) {
+    window.clearTimeout(completedTimer);
+    completedTimer = null;
+  }
+  /* 「安装完成」停 3 秒让用户看清，再自己收起 */
+  if (progress.phase === 'completed') {
+    completedTimer = window.setTimeout(() => {
+      completedTimer = null;
+      if (progress.phase === 'completed') {
+        setProgress({ phase: 'idle', percent: 0, manual: false });
+      }
+    }, 3000);
+  }
 }
 
 export function dismissUpdateProgress(): void {
@@ -98,122 +118,101 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-const isNative = () => Capacitor.isNativePlatform();
-
-/**
- * 原生插件按需加载：网页/开发环境根本不下载它，
- * 免得 vite 在浏览器里解析不了这个只有原生实现的包。
- */
-type UpdaterPlugin = import('@capgo/capacitor-updater').CapacitorUpdaterPlugin;
-let pluginPromise: Promise<UpdaterPlugin | null> | null = null;
-
-function plugin(): Promise<UpdaterPlugin | null> {
-  if (!isNative()) return Promise.resolve(null);
-  if (!pluginPromise) {
-    pluginPromise = import('@capgo/capacitor-updater')
-      .then((m) => m.CapacitorUpdater)
-      .catch(() => null);
-  }
-  return pluginPromise;
-}
-
-/** 比较 1.0.10 与 1.0.9 这类版本号，返回 >0 表示 a 更新 */
-export function compareVersion(a: string, b: string): number {
-  const pa = a.split(/[.\-+]/).map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.split(/[.\-+]/).map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d;
-  }
-  return 0;
-}
-
-/** base64 → 文本（中文按 UTF-8 解） */
-function b64ToText(b64: string): string {
-  const clean = b64.replace(/[\r\n]/g, '');
-  const bytes = Uint8Array.from(atob(clean), (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
-async function fetchText(url: string, timeout = 8000): Promise<string | null> {
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), timeout);
-  try {
-    const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`, {
-      cache: 'no-store',
-      signal: ctrl.signal,
-    });
-    if (!res.ok) return null;
-    const text = await res.text();
-    // contents API 返回 { content: "base64" }，raw/jsdelivr 直接是 JSON
-    if (text.trimStart().startsWith('{')) {
-      try {
-        const j = JSON.parse(text) as { content?: string };
-        if (typeof j.content === 'string') return b64ToText(j.content);
-      } catch {
-        /* 不是 JSON 容器就原样返回 */
-      }
-    }
-    return text;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-async function fetchManifest(): Promise<Manifest | null> {
-  for (const url of API_SOURCES) {
-    const text = await fetchText(url);
-    if (!text) continue;
-    try {
-      const data = JSON.parse(text) as Manifest;
-      if (data?.version && data?.url) return data;
-    } catch {
-      /* 换下一个源 */
-    }
-  }
-  return null;
-}
-
-/** 必须在 JS 起来后立刻调用，告诉原生「这个包能跑」，否则会被判定坏包并回滚 */
-export async function notifyReady(): Promise<void> {
-  const u = await plugin();
-  if (!u) return;
-  try {
-    await u.notifyAppReady();
-  } catch {
-    /* 忽略 */
-  }
-}
-
-/** 当前生效的包版本：内置包取原生版本号，热更后取更新包版本 */
-export async function currentVersion(): Promise<string> {
-  const u = await plugin();
-  if (!u) return NATIVE_VERSION;
-  try {
-    const res = await u.current();
-    const bundleVersion = res.bundle?.version;
-    if (bundleVersion && bundleVersion !== 'builtin') return bundleVersion;
-    return res.native || NATIVE_VERSION;
-  } catch {
-    return NATIVE_VERSION;
-  }
-}
-
-/* ── 下载进度：插件报上来的百分比同步到 progress ────────── */
-
+let booted = false;
 let bindingPromise: Promise<void> | null = null;
 
+/* 最近一次检查的结果（自动/手动都记），存一份在 localStorage，重开 App 也能看 */
+const DIAG_KEY = 'shiyue:update-diag';
+/* 下载好并挂成「下次生效」后记一笔；下次启动发现版本已经对上，就显示「安装完成」 */
+const PENDING_KEY = 'shiyue:update-pending';
+let lastDiag: UpdateDiag | null = null;
+
+function saveDiag(ok: boolean, text: string): void {
+  lastDiag = { at: Date.now(), ok, text };
+  try {
+    localStorage.setItem(DIAG_KEY, JSON.stringify(lastDiag));
+  } catch {
+    /* 存不下就算了，界面上这一次的检查结果照常显示 */
+  }
+}
+
+export function getLastDiag(): UpdateDiag | null {
+  if (lastDiag) return lastDiag;
+  try {
+    const raw = localStorage.getItem(DIAG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UpdateDiag>;
+    if (typeof parsed.at !== 'number' || typeof parsed.text !== 'string') return null;
+    lastDiag = { at: parsed.at, ok: !!parsed.ok, text: parsed.text };
+    return lastDiag;
+  } catch {
+    return null;
+  }
+}
+
+interface IPendingUpdate {
+  version: string;
+  appVersion?: string;
+  at: number;
+}
+
+function markPending(latest: IHotUpdateManifest): void {
+  try {
+    const pending: IPendingUpdate = {
+      version: latest.version,
+      appVersion: latest.appVersion,
+      at: Date.now(),
+    };
+    localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  } catch {
+    /* 标记存不下也不耽误下次启动生效 */
+  }
+}
+
+function currentBuildStamp(): string {
+  return typeof __BUILD_VERSION__ !== 'undefined' ? __BUILD_VERSION__ : '';
+}
+
+/* 当前跑着的包是不是已经是那个待安装版本 */
+function stampReached(current: string, target: string): boolean {
+  if (current === target) return true;
+  if (/^\d{12}$/.test(current) && /^\d{12}$/.test(target)) {
+    return current >= target;
+  }
+  return false;
+}
+
+/* 新包第一次跑起来：把「已下载好、待重启」翻成「安装完成」 */
+function detectJustInstalled(): void {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (!raw) return;
+    const pending = JSON.parse(raw) as Partial<IPendingUpdate>;
+    if (typeof pending.version !== 'string') return;
+    if (!stampReached(currentBuildStamp(), pending.version)) return;
+    localStorage.removeItem(PENDING_KEY);
+    setProgress({
+      phase: 'completed',
+      percent: 100,
+      version: pending.version,
+      appVersion: pending.appVersion,
+      manual: false,
+    });
+  } catch {
+    /* 标记坏了就当没有 */
+  }
+}
+
+/* 下载进度由热更新插件报上来：0–100 的百分比，下载完再告诉界面「准备安装」 */
 function bindUpdaterListeners(): Promise<void> {
-  if (!isNative()) return Promise.resolve();
+  if (!Capacitor.isNativePlatform()) return Promise.resolve();
   if (bindingPromise) return bindingPromise;
   bindingPromise = (async () => {
     try {
-      const u = await plugin();
-      if (!u) return;
-      await u.addListener('download', (state) => {
-        if (progress.phase !== 'downloading' && progress.phase !== 'installing') return;
+      await CapacitorUpdater.addListener('download', (state) => {
+        if (progress.phase !== 'downloading' && progress.phase !== 'installing') {
+          return;
+        }
         setProgress({
           ...progress,
           phase: 'downloading',
@@ -221,8 +220,10 @@ function bindUpdaterListeners(): Promise<void> {
           version: progress.version ?? state.bundle?.version,
         });
       });
-      await u.addListener('downloadComplete', (state) => {
-        if (progress.phase !== 'downloading' && progress.phase !== 'installing') return;
+      await CapacitorUpdater.addListener('downloadComplete', (state) => {
+        if (progress.phase !== 'downloading' && progress.phase !== 'installing') {
+          return;
+        }
         setProgress({
           ...progress,
           phase: 'installing',
@@ -237,44 +238,71 @@ function bindUpdaterListeners(): Promise<void> {
   return bindingPromise;
 }
 
-/* 下载好并挂成「下次生效」后记一笔；下次启动发现版本已经对上，就显示「安装完成」 */
-const PENDING_KEY = 'shiyue:update-pending';
-
-function markPending(version: string): void {
-  try {
-    localStorage.setItem(PENDING_KEY, JSON.stringify({ version, at: Date.now() }));
-  } catch {
-    /* 标记存不下也不耽误下次启动生效 */
-  }
+/** 是不是装在手机上的 App（网页版没有热更新） */
+export function isNativeApp(): boolean {
+  return Capacitor.isNativePlatform();
 }
 
-/** 新包第一次跑起来：把「已下载好、待重启」翻成「安装完成」 */
-async function detectJustInstalled(): Promise<string | null> {
-  try {
-    const raw = localStorage.getItem(PENDING_KEY);
-    if (!raw) return null;
-    const pending = JSON.parse(raw) as { version?: string };
-    if (typeof pending?.version !== 'string') return null;
-    const current = await currentVersion();
-    if (compareVersion(current, pending.version) < 0) return null;
-    localStorage.removeItem(PENDING_KEY);
-    setProgress({ phase: 'completed', percent: 100, version: pending.version, manual: false });
-    return pending.version;
-  } catch {
-    return null;
-  }
+/**
+ * 手机端启动第一件事：告诉热更新插件「这一版能跑」。
+ * 不报的话插件过了超时（默认 10 秒）会以为新包坏了，自动退回上一版。
+ * 之后等首页画稳了再问线上有没有新版，别和启动抢网。
+ */
+export function startHotUpdate(): void {
+  if (booted || !Capacitor.isNativePlatform()) return;
+  booted = true;
+  void bindUpdaterListeners();
+  detectJustInstalled();
+  void CapacitorUpdater.notifyAppReady().catch(() => {});
+  window.setTimeout(() => {
+    void checkForUpdate();
+  }, 3000);
 }
 
-async function applyIfNewer(latest: Manifest, manual: boolean): Promise<'latest' | 'downloaded'> {
-  const current = await currentVersion();
-  if (compareVersion(latest.version, current) <= 0) return 'latest';
+async function fetchLatest(): Promise<IHotUpdateManifest> {
+  /* 线上静态域名是跨域的（还会 302 跳到 CDN，跳转那一下没带 CORS 头），WebView 里 fetch 会被拦；
+     用 Capacitor 的原生 HTTP 走系统网络栈拿，不吃 CORS，还能顺着 302 自己跳完 */
+  const res = await CapacitorHttp.get({
+    url: `${UPDATE_BASE}/latest.json?t=${Date.now()}`,
+    responseType: 'json',
+    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+    connectTimeout: 15000,
+    readTimeout: 20000,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`清单返回 HTTP ${res.status}`);
+  }
+  let data: unknown = res.data;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      throw new Error('清单不是有效的 JSON');
+    }
+  }
+  if (!data || typeof data !== 'object') throw new Error('清单是空的');
+  const latest = data as Partial<IHotUpdateManifest>;
+  if (!latest.version || !latest.url) throw new Error('清单缺少版本号或下载地址');
+  if (!latest.checksum) throw new Error('清单缺少 checksum 校验码');
+  return {
+    version: latest.version,
+    url: latest.url,
+    appVersion: latest.appVersion,
+    checksum: latest.checksum,
+  };
+}
 
-  const u = await plugin();
-  if (!u) throw new UpdateStepError('download', '当前环境不支持热更');
+/** 线上比手里这份新就下载并挂成「下次重开生效」；返回是否拿到了新包 */
+async function applyIfNewer(
+  latest: IHotUpdateManifest,
+  manual: boolean,
+): Promise<'latest' | 'downloaded'> {
+  /* 比手里这份新才下：拿安装包自带的构建戳一起比，装上新 APK 后不会被旧包倒灌 */
+  if (latest.version <= currentBuildStamp()) return 'latest';
 
   let readyId: string | null = null;
   try {
-    const { bundles } = await u.list();
+    const { bundles } = await CapacitorUpdater.list();
     const ready = bundles.find(
       (b) =>
         b.version === latest.version &&
@@ -289,28 +317,46 @@ async function applyIfNewer(latest: Manifest, manual: boolean): Promise<'latest'
 
   if (readyId) {
     /* 之前已经下好了，不用重下，直接确认排到下次启动 */
-    setProgress({ phase: 'installing', percent: 100, version: latest.version, manual });
+    setProgress({
+      phase: 'installing',
+      percent: 100,
+      version: latest.version,
+      appVersion: latest.appVersion,
+      manual,
+    });
     try {
-      await u.next({ id: readyId });
+      await CapacitorUpdater.next({ id: readyId });
     } catch (e) {
       setProgress({ phase: 'idle', percent: 0, manual });
       throw new UpdateStepError('next', e);
     }
-    markPending(latest.version);
-    setProgress({ phase: 'ready', percent: 100, version: latest.version, manual });
+    markPending(latest);
+    setProgress({
+      phase: 'ready',
+      percent: 100,
+      version: latest.version,
+      appVersion: latest.appVersion,
+      manual,
+    });
     return 'downloaded';
   }
 
-  setProgress({ phase: 'downloading', percent: 0, version: latest.version, manual });
+  setProgress({
+    phase: 'downloading',
+    percent: 0,
+    version: latest.version,
+    appVersion: latest.appVersion,
+    manual,
+  });
   await bindUpdaterListeners();
 
   let bundle: { id: string };
   try {
-    /* 插件下载时强制要求 checksum（zip 的 SHA-256），清单里的 sha256 就是它 */
-    bundle = await u.download({
+    /* capgo 新版插件下载时强制要求 checksum（zip 的 SHA-256），不传会报 "Checksum required" */
+    bundle = await CapacitorUpdater.download({
       url: latest.url,
       version: latest.version,
-      checksum: latest.sha256,
+      checksum: latest.checksum,
     });
   } catch (e) {
     setProgress({ phase: 'idle', percent: 0, manual });
@@ -318,79 +364,113 @@ async function applyIfNewer(latest: Manifest, manual: boolean): Promise<'latest'
   }
 
   /* 压缩包下完并校验通过：进度条先停在 100%，告诉用户正在准备安装 */
-  setProgress({ phase: 'installing', percent: 100, version: latest.version, manual });
+  setProgress({
+    phase: 'installing',
+    percent: 100,
+    version: latest.version,
+    appVersion: latest.appVersion,
+    manual,
+  });
 
   /* 不打断正在看的书：挂成「下次重开生效」的新包 */
   try {
-    await u.next({ id: bundle.id });
+    await CapacitorUpdater.next({ id: bundle.id });
   } catch (e) {
     setProgress({ phase: 'idle', percent: 0, manual });
     throw new UpdateStepError('next', e);
   }
-  markPending(latest.version);
-  setProgress({ phase: 'ready', percent: 100, version: latest.version, manual });
+  markPending(latest);
+  setProgress({
+    phase: 'ready',
+    percent: 100,
+    version: latest.version,
+    appVersion: latest.appVersion,
+    manual,
+  });
   return 'downloaded';
 }
 
 /** 点「立即重启安装」：把排好的新包立刻切过去，页面会重新载入 */
 export async function applyUpdateNow(): Promise<{ ok: boolean; detail?: string }> {
-  if (!isNative()) return { ok: false, detail: '网页版不需要安装更新' };
-  const u = await plugin();
-  if (!u) return { ok: false, detail: '当前环境不支持热更' };
+  if (!Capacitor.isNativePlatform()) {
+    return { ok: false, detail: '网页版不需要安装更新' };
+  }
   try {
-    await u.reload();
+    await CapacitorUpdater.reload();
     return { ok: true };
   } catch (e) {
     return { ok: false, detail: errorText(e) };
   }
 }
 
-/** 「检查更新」：拉清单、比版本、下载、挂成下次启动生效；进度实时同步给界面 */
+function stepLabel(step: UpdateStep): string {
+  switch (step) {
+    case 'manifest':
+      return '拉取更新清单失败';
+    case 'download':
+      return '下载更新包失败';
+    case 'next':
+      return '切换到新版本失败';
+  }
+}
+
+function diagPrefix(manual: boolean): string {
+  return manual ? '手动检查' : '自动检查';
+}
+
+async function checkForUpdate(): Promise<void> {
+  try {
+    const latest = await fetchLatest();
+    const result = await applyIfNewer(latest, false);
+    saveDiag(
+      true,
+      result === 'latest'
+        ? `${diagPrefix(false)}：已是最新（线上 ${latest.appVersion ? `v${latest.appVersion} ` : ''}${latest.version}）`
+        : `${diagPrefix(false)}：已下载 ${latest.appVersion ? `v${latest.appVersion} ` : ''}${latest.version}，重开后生效`,
+    );
+  } catch (e) {
+    if (progress.phase !== 'completed' && !progress.manual) {
+      setProgress({ phase: 'idle', percent: 0, manual: false });
+    }
+    const step = e instanceof UpdateStepError ? e.step : 'manifest';
+    saveDiag(false, `${diagPrefix(false)} · ${stepLabel(step)}：${errorText(e)}`);
+  }
+}
+
+/** 「我的 → 检查更新」：结果直接回给界面显示，进度同步到全局浮条 */
 export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
-  if (!isNative()) return { status: 'web' };
+  if (!Capacitor.isNativePlatform()) return { status: 'web' };
 
   await bindUpdaterListeners();
   setProgress({ phase: 'checking', percent: 0, manual: true });
 
-  const latest = await fetchManifest();
-  if (!latest) {
+  let latest: IHotUpdateManifest;
+  try {
+    latest = await fetchLatest();
+  } catch (e) {
     setProgress({ phase: 'idle', percent: 0, manual: true });
-    return {
-      status: 'failed',
-      step: 'manifest',
-      detail: '连不上更新源，检查一下网络后再试',
-    };
+    const detail = errorText(e);
+    saveDiag(false, `${diagPrefix(true)} · ${stepLabel('manifest')}：${detail}`);
+    return { status: 'failed', step: 'manifest', detail };
   }
 
-  const current = await currentVersion();
   try {
     const result = await applyIfNewer(latest, true);
     if (result === 'latest') {
       setProgress({ phase: 'idle', percent: 0, manual: true });
-      return { status: 'latest', current, latestVersion: latest.version };
+      saveDiag(true, `${diagPrefix(true)}：已是最新（线上 ${latest.version}）`);
+      return { status: 'latest', latestVersion: latest.version };
     }
-    return { status: 'ready', version: latest.version };
+    saveDiag(
+      true,
+      `${diagPrefix(true)}：已下载 ${latest.appVersion ? `v${latest.appVersion} ` : ''}${latest.version}，重开后生效`,
+    );
+    return { status: 'ready', version: latest.version, appVersion: latest.appVersion };
   } catch (e) {
     setProgress({ phase: 'idle', percent: 0, manual: true });
     const step = e instanceof UpdateStepError ? e.step : 'download';
-    return { status: 'failed', step, detail: errorText(e) };
-  }
-}
-
-/** 启动时静默检查一遍：有新版就下载好，下次打开自动生效 */
-export async function silentUpdate(): Promise<SilentUpdateResult | null> {
-  if (!isNative()) return null;
-  const justInstalled = await detectJustInstalled();
-  if (justInstalled) return { kind: 'completed', version: justInstalled };
-  try {
-    const latest = await fetchManifest();
-    if (!latest) return null;
-    const result = await applyIfNewer(latest, false);
-    return result === 'downloaded' ? { kind: 'downloaded', version: latest.version } : null;
-  } catch {
-    if (progress.phase !== 'completed' && !progress.manual) {
-      setProgress({ phase: 'idle', percent: 0, manual: false });
-    }
-    return null;
+    const detail = errorText(e);
+    saveDiag(false, `${diagPrefix(true)} · ${stepLabel(step)}：${detail}`);
+    return { status: 'failed', step, detail };
   }
 }

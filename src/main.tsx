@@ -3,11 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import App from './app';
 import { LibraryProvider } from './lib/store';
-import { notifyReady } from './lib/updater';
+import { startHotUpdate } from './lib/updater';
 import './index.css';
 
-// 热更包必须第一时间报到，晚于 10 秒会被原生判定为坏包并回滚
-void notifyReady();
+// 手机端：先向热更新插件报到（不报会回滚），过 3 秒再悄悄看线上有没有新版
+startHotUpdate();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

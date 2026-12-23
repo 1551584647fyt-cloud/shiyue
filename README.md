@@ -5,8 +5,9 @@
 
 - 应用名：Read（之前叫「拾页」，1.1.0 起改名，包名不变）
 - 包名：`com.fangyuting.shiyue`
-- 版本：1.1.0
+- 版本：1.2.0
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind v4 + Capacitor 7（Android WebView）
+- 在线版（网页，也是热更新清单/包的托管站点）：https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs
 
 ## 功能
 
@@ -35,18 +36,20 @@
 - 在读、读完、书架数量
 - 阅读偏好入口、检查更新、清空本地数据
 
-**检查更新**（和手帳同一套交互）
-- 点「我的 → 检查更新」弹出底部弹层，自动检查并直接进入下载
+**检查更新**（和手帳同一套模式）
+- 点「我的 → 检查更新」弹出底部弹层，自动检查并直接进入下载（清单走自己线上站点，不用 GitHub API，很快）
 - 下载时显示百分比进度条，下完给一个「立即重启安装」按钮（`reload()` 立刻切新包）
-- 重启后新包第一次跑起来，弹层里显示「安装完成」；平时更新不打断阅读，下次启动自动生效
+- 平时启动 3 秒后静默检查，有新版自动下载并把进度显示在页面底部的全局更新浮条上，不打断阅读
+- 重启后新包第一次跑起来显示「安装完成」，3 秒后自动收起；弹层里还能看到上次检查的诊断记录
+- 版本用一个 12 位构建戳（年月日时分，构建时盖的）比新旧，`package.json` 的 `version` 只作展示
 
 ## 本地开发
 
 ```bash
 npm install
-npm run dev        # http://localhost:28320
+npm run dev        # http://localhost:28321（同时伺服 /spark.json 给部署链路校验）
 npm run typecheck
-npm run build      # 产物在 dist/
+npm run build      # 分层产物：dist/output（站点）、dist/output_resource（CDN 资源）、dist/native（APK/热更包用）
 ```
 
 ## 打包 APK
@@ -79,11 +82,16 @@ src/
     paginate.ts          分页（离屏测量 + 二分 + 句末回退 + 缓存）
     store.tsx            LibraryProvider：书架、进度、设置、时长（localStorage）
     import.ts            导入流程 hook
+    version.ts           APP_VERSION（读 package.json）与 12 位构建戳 BUILD_STAMP
+    updater.ts           热更新：线上清单、构建戳比对、下载进度、重启安装、诊断记录
+    useUpdateProgress.ts 订阅更新进度
   data/samples.ts        内置样书
-  components/            BookCover / TabBar / Sheet / UpdateSheet
+  components/            BookCover / TabBar / Sheet / UpdateSheet / UpdateProgressView / UpdateBanner
   pages/                 Shelf / Me / BookDetail / Reader
 android/                 Capacitor 生成的安卓工程
-tools/                   自测脚本（CDP 截图、造 epub）
+public/updates/          热更包 + latest.json（tools/hot-update.mjs 生成，随站点部署上线）
+spark.json               妙搭部署声明（app.id / app.online_url / dev.port / build 配置）
+tools/                   自测脚本（CDP 截图）、hot-update.mjs（打热更包+写清单）
 ```
 
 ## 数据存储
@@ -98,24 +106,28 @@ tools/                   自测脚本（CDP 截图、造 epub）
 
 全部数据只在本机，卸载 App 即清空。
 
-## 热更（改界面不用重装 APK）
+## 热更（改界面不用重装 APK，和手帳同一套）
 
-用的是 `@capgo/capacitor-updater`，但**不走 capgo 的服务器**（`autoUpdate: false`、`statsUrl` 为空），只读自己仓库里的清单。
+用的是 `@capgo/capacitor-updater`，但**不走 capgo 的服务器**（`autoUpdate: false`、`statsUrl` 为空），清单和包都放在自己的线上站点（妙搭）`updates/` 下，随 `lark-cli apps +deploy` 一起部署。
 
-- 清单：GitHub 仓库 `1551584647fyt-cloud/shiyue` 的 `updates/latest.json`
-- 读取方式：`api.github.com/repos/.../contents/updates/latest.json`（本机实测 github.com / raw.githubusercontent 不通，只有 api.github.com 稳定可达），失败再试 raw 与 jsdelivr
-- 包体：清单里的 `url`，目前放豆包 CDN（同上原因：GitHub Release 的下载域名在部分网络下拿不到）
-- 逻辑：启动 2 秒后静默检查 → 有新版 `download({ url, version, checksum })`（checksum 必须是 zip 的 SHA-256，插件缺它直接报错）后 `next()` 挂起，下次启动生效
+- 站点：`https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs`（app_id `app_17mhnf30bjs`，公开访问）
+- 清单：`{站点}/updates/latest.json` → `{ version: "202612231418"(12 位构建戳), appVersion: "1.2.0", url: "{站点}/updates/bundle-<戳>.zip", checksum: "<zip 的 SHA-256>", builtAt }`
+- 读取方式：`CapacitorHttp.get` 原生 HTTP 拉清单（线上域名跨域，还会 302 跳到 CDN，原生 HTTP 不吃 CORS、能顺着跳转），不再走 GitHub API，秒开
+- 比新旧：`vite.config.ts` 每次构建盖一个年月日分构建戳 `__BUILD_VERSION__`，`latest.version <= 当前构建戳` 就算最新；装上新 APK 后不会被旧包倒灌
+- 逻辑：启动 3 秒后静默检查 → 有新版 `download({ url, version, checksum })`（checksum 必须是 zip 的 SHA-256）→ `next()` 挂起，下次启动生效；下载/安装/待重启时页面底部出现全局更新浮条（我的页里由弹层展示，不重复）
 - 「我的 → 检查更新」：弹层里看检查/下载百分比进度，下完点「立即重启安装」→ `reload()` 立刻切过去
-- 安全网：每次 JS 起来立刻 `notifyAppReady()`，新包 10 秒内没报到就自动回滚到上一版，不会变砖；`resetWhenUpdate: true`，重装新版 APK 时自动退回内置包
+- 诊断：最近一次自动/手动检查的结果和失败步骤存 localStorage（`shiyue:update-diag`），弹层里能回看
+- 安全网：每次 JS 起来立刻 `notifyAppReady()`，新包 10 秒内没报到就自动回滚到上一版；`resetWhenUpdate: true`，重装新版 APK 时自动退回内置包
 
-发布一个新包：
+发布一个新包（改完代码后）：
 
 ```powershell
+# 1. 递增 package.json 的 version（给人看的版本号，如 1.2.1），再构建 + 打热更包
 npm run build
-node tools/make-bundle.mjs 1.1.1      # 产出 updates/bundle-1.1.1.zip，并打印 bytes 和 sha256
-# 把 zip 传到可达的 https 地址后，更新 updates/latest.json：
-# { "version": "1.1.1", "url": "<zip 地址>", "size": 148845, "sha256": "<zip 的 sha256>", "notes": "改了什么" }
+npm run hot-update                    # = node tools/hot-update.mjs，生成 public/updates/bundle-<构建戳>.zip + latest.json
+# 2. 确保 npm run dev（端口 28321）在跑，部署站点（会把 public/updates 一起发上去；会自动再构建一次，不影响清单里的包）
+lark-cli apps +deploy
+# 3. 用 lark-cli apps +release-get --app-id app_17mhnf30bjs --release-id <id> 轮询到 status=finished
 ```
 
-`latest.json` 里的 `version` 只要比手机上运行的大，就会自动更新；原生 `versionName` 不用动。
+`latest.json` 里的 `version`（构建戳）只要比手机上运行的新，就会自动更新；原生 `versionName` 不用动。打 APK 时本地 `npm run build`（不带妙搭环境变量）→ `dist/native` 里是 `/assets/...` 根路径，`npx cap sync android` 会把它拷进安卓工程。
