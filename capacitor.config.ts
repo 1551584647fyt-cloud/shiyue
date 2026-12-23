@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.fangyuting.shiyue',
-  appName: '拾页',
+  appName: 'Read',
   webDir: 'dist',
   backgroundColor: '#f7f4ec',
   android: {
@@ -10,7 +10,7 @@ const config: CapacitorConfig = {
   },
   plugins: {
     CapacitorUpdater: {
-      // 关掉官方自动更新，只走自己的 GitHub 清单（见 src/lib/updater.ts）
+      // 关掉官方自动更新，只走 self-host 的 GitHub 清单（见 src/lib/updater.ts）
       autoUpdate: false,
       // 不往 capgo 服务器上报任何数据
       statsUrl: '',

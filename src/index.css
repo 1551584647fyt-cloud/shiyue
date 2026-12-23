@@ -75,7 +75,7 @@
   display: none;
 }
 
-/* ── 书籍封面 ─────────────────────── */
+/* ── 书籍封面 ───────────────────────────────────────── */
 .cover {
   position: relative;
   overflow: hidden;
@@ -112,7 +112,7 @@
   transform: scale(0.97);
 }
 
-/* ── 阅读器 ─────────────────────── */
+/* ── 阅读器 ─────────────────────────────────────────── */
 .reader-page p {
   margin: 0;
   text-align: justify;
@@ -176,7 +176,7 @@
   animation: toast-in 1.8s ease forwards;
 }
 
-/* ── 翻页 ───────────────────────── */
+/* ── 翻页 ───────────────────────────────────────────── */
 @keyframes page-in-next {
   from {
     transform: translateX(100%);
@@ -208,6 +208,19 @@
   to {
     transform: translateX(100%);
   }
+}
+
+/* 更新进度条：检查中的那一段来回滑 */
+@keyframes update-bar {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+.update-bar-indeterminate {
+  animation: update-bar 1.15s ease-in-out infinite;
 }
 
 /* 滑块：细轨 + 白色小圆点 */

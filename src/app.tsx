@@ -6,7 +6,6 @@ import BookDetailPage from '@/pages/BookDetailPage';
 import MePage from '@/pages/MePage';
 import ReaderPage from '@/pages/ReaderPage';
 import ShelfPage from '@/pages/ShelfPage';
-import StorePage from '@/pages/StorePage';
 import { useLibrary } from '@/lib/store';
 import { silentUpdate } from '@/lib/updater';
 
@@ -36,8 +35,13 @@ function UpdateWatcher() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void silentUpdate().then((version) => {
-        if (version) showToast(`已下载 ${version} 更新，下次打开生效`);
+      void silentUpdate().then((r) => {
+        if (!r) return;
+        showToast(
+          r.kind === 'completed'
+            ? `已更新到 v${r.version}`
+            : `已下载 v${r.version} 更新，下次打开生效`,
+        );
       });
     }, 2000);
     return () => window.clearTimeout(timer);
@@ -63,7 +67,6 @@ export default function App() {
       <UpdateWatcher />
       <Routes>
         <Route path="/" element={<ShelfPage />} />
-        <Route path="/store" element={<StorePage />} />
         <Route path="/me" element={<MePage />} />
         <Route path="/book/:id" element={<BookDetailPage />} />
         <Route path="/read/:id" element={<ReaderPage />} />

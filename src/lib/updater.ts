@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 
-/** 内置包版本（gradle versionName），热更包在此基础上递增 */
-export const NATIVE_VERSION = '1.0.0';
+/** 内置包版本（gradle versionName），热更包版本在此基础上递增 */
+export const NATIVE_VERSION = '1.1.0';
 
 /**
  * 更新清单的多个取法，按顺序试，第一个拿到就用。
@@ -15,11 +15,88 @@ const API_SOURCES = [
   `https://cdn.jsdelivr.net/gh/${REPO}@main/updates/latest.json`,
 ];
 
-export type Manifest = { version: string; url: string; notes?: string };
-export type UpdateCheck = { current: string; latest: Manifest | null };
-export type UpdateResult =
-  | { kind: 'downloaded'; version: string }
-  | { kind: 'failed'; reason: string };
+export type Manifest = { version: string; url: string; sha256?: string; notes?: string };
+
+/* ── 更新进度：后台静默更新和「检查更新」弹层共用这一份 ── */
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'downloading'
+  | 'installing'
+  | 'ready'
+  | 'completed';
+
+export interface UpdateProgress {
+  phase: UpdatePhase;
+  /** 0–100，下载时跟着插件事件走，下载完成后固定 100 */
+  percent: number;
+  version?: string;
+  manual: boolean;
+  updatedAt: number;
+}
+
+export type UpdateStep = 'manifest' | 'download' | 'next';
+
+export type UpdateCheckResult =
+  | { status: 'web' }
+  | { status: 'latest'; current: string; latestVersion: string }
+  | { status: 'ready'; version: string }
+  | { status: 'failed'; step: UpdateStep; detail: string };
+
+export type SilentUpdateResult = { kind: 'downloaded' | 'completed'; version: string };
+
+const IDLE_PROGRESS: UpdateProgress = { phase: 'idle', percent: 0, manual: false, updatedAt: 0 };
+
+let progress: UpdateProgress = IDLE_PROGRESS;
+const progressListeners = new Set<() => void>();
+
+export function getUpdateProgress(): UpdateProgress {
+  return progress;
+}
+
+export function subscribeUpdateProgress(listener: () => void): () => void {
+  progressListeners.add(listener);
+  return () => {
+    progressListeners.delete(listener);
+  };
+}
+
+function setProgress(
+  next: Omit<UpdateProgress, 'updatedAt'> & { updatedAt?: number },
+): void {
+  progress = { ...next, updatedAt: next.updatedAt ?? Date.now() };
+  progressListeners.forEach((listener) => listener());
+}
+
+export function dismissUpdateProgress(): void {
+  if (progress.phase === 'idle') return;
+  setProgress({ phase: 'idle', percent: 0, manual: false });
+}
+
+/** 把失败步骤带出来，界面好显示到底卡在哪一步 */
+class UpdateStepError extends Error {
+  step: UpdateStep;
+  constructor(step: UpdateStep, cause: unknown) {
+    super(errorText(cause));
+    this.step = step;
+  }
+}
+
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message || e.name;
+  if (typeof e === 'string') return e;
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}
+
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
 
 const isNative = () => Capacitor.isNativePlatform();
 
@@ -110,50 +187,210 @@ export async function notifyReady(): Promise<void> {
   }
 }
 
-/** 当前生效的包版本：内置包就是原生版本，热更后是更新包版本 */
+/** 当前生效的包版本：内置包取原生版本号，热更后取更新包版本 */
 export async function currentVersion(): Promise<string> {
   const u = await plugin();
   if (!u) return NATIVE_VERSION;
   try {
     const res = await u.current();
-    return res.bundle?.version || NATIVE_VERSION;
+    const bundleVersion = res.bundle?.version;
+    if (bundleVersion && bundleVersion !== 'builtin') return bundleVersion;
+    return res.native || NATIVE_VERSION;
   } catch {
     return NATIVE_VERSION;
   }
 }
 
-/** 拉清单，和当前版本比，返回比当前新的那个 */
-export async function checkForUpdate(): Promise<UpdateCheck> {
-  if (!isNative()) return { current: NATIVE_VERSION, latest: null };
-  const current = await currentVersion();
-  const manifest = await fetchManifest();
-  if (!manifest) return { current, latest: null };
-  return { current, latest: compareVersion(manifest.version, current) > 0 ? manifest : null };
+/* ── 下载进度：插件报上来的百分比同步到 progress ────────── */
+
+let bindingPromise: Promise<void> | null = null;
+
+function bindUpdaterListeners(): Promise<void> {
+  if (!isNative()) return Promise.resolve();
+  if (bindingPromise) return bindingPromise;
+  bindingPromise = (async () => {
+    try {
+      const u = await plugin();
+      if (!u) return;
+      await u.addListener('download', (state) => {
+        if (progress.phase !== 'downloading' && progress.phase !== 'installing') return;
+        setProgress({
+          ...progress,
+          phase: 'downloading',
+          percent: clampPercent(state.percent),
+          version: progress.version ?? state.bundle?.version,
+        });
+      });
+      await u.addListener('downloadComplete', (state) => {
+        if (progress.phase !== 'downloading' && progress.phase !== 'installing') return;
+        setProgress({
+          ...progress,
+          phase: 'installing',
+          percent: 100,
+          version: progress.version ?? state.bundle?.version,
+        });
+      });
+    } catch {
+      bindingPromise = null;
+    }
+  })();
+  return bindingPromise;
 }
 
-/**
- * 应用更新。
- * soft=true：下载后挂为「下次启动生效」，不打断当前阅读；
- * soft=false：下载后立即切换（界面会重启）。
- */
-export async function applyUpdate(latest: Manifest, soft: boolean): Promise<UpdateResult> {
-  const u = await plugin();
-  if (!u) return { kind: 'failed', reason: '当前环境不支持热更' };
+/* 下载好并挂成「下次生效」后记一笔；下次启动发现版本已经对上，就显示「安装完成」 */
+const PENDING_KEY = 'shiyue:update-pending';
+
+function markPending(version: string): void {
   try {
-    const bundle = await u.download({ url: latest.url, version: latest.version });
-    if (soft) await u.next({ id: bundle.id });
-    else await u.set({ id: bundle.id });
-    return { kind: 'downloaded', version: latest.version };
+    localStorage.setItem(PENDING_KEY, JSON.stringify({ version, at: Date.now() }));
+  } catch {
+    /* 标记存不下也不耽误下次启动生效 */
+  }
+}
+
+/** 新包第一次跑起来：把「已下载好、待重启」翻成「安装完成」 */
+async function detectJustInstalled(): Promise<string | null> {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const pending = JSON.parse(raw) as { version?: string };
+    if (typeof pending?.version !== 'string') return null;
+    const current = await currentVersion();
+    if (compareVersion(current, pending.version) < 0) return null;
+    localStorage.removeItem(PENDING_KEY);
+    setProgress({ phase: 'completed', percent: 100, version: pending.version, manual: false });
+    return pending.version;
+  } catch {
+    return null;
+  }
+}
+
+async function applyIfNewer(latest: Manifest, manual: boolean): Promise<'latest' | 'downloaded'> {
+  const current = await currentVersion();
+  if (compareVersion(latest.version, current) <= 0) return 'latest';
+
+  const u = await plugin();
+  if (!u) throw new UpdateStepError('download', '当前环境不支持热更');
+
+  let readyId: string | null = null;
+  try {
+    const { bundles } = await u.list();
+    const ready = bundles.find(
+      (b) =>
+        b.version === latest.version &&
+        b.status !== 'error' &&
+        b.status !== 'deleted' &&
+        b.status !== 'deleting',
+    );
+    if (ready) readyId = ready.id;
   } catch (e) {
-    return { kind: 'failed', reason: e instanceof Error ? e.message : String(e) };
+    throw new UpdateStepError('download', e);
+  }
+
+  if (readyId) {
+    /* 之前已经下好了，不用重下，直接确认排到下次启动 */
+    setProgress({ phase: 'installing', percent: 100, version: latest.version, manual });
+    try {
+      await u.next({ id: readyId });
+    } catch (e) {
+      setProgress({ phase: 'idle', percent: 0, manual });
+      throw new UpdateStepError('next', e);
+    }
+    markPending(latest.version);
+    setProgress({ phase: 'ready', percent: 100, version: latest.version, manual });
+    return 'downloaded';
+  }
+
+  setProgress({ phase: 'downloading', percent: 0, version: latest.version, manual });
+  await bindUpdaterListeners();
+
+  let bundle: { id: string };
+  try {
+    /* 插件下载时强制要求 checksum（zip 的 SHA-256），清单里的 sha256 就是它 */
+    bundle = await u.download({
+      url: latest.url,
+      version: latest.version,
+      checksum: latest.sha256,
+    });
+  } catch (e) {
+    setProgress({ phase: 'idle', percent: 0, manual });
+    throw new UpdateStepError('download', e);
+  }
+
+  /* 压缩包下完并校验通过：进度条先停在 100%，告诉用户正在准备安装 */
+  setProgress({ phase: 'installing', percent: 100, version: latest.version, manual });
+
+  /* 不打断正在看的书：挂成「下次重开生效」的新包 */
+  try {
+    await u.next({ id: bundle.id });
+  } catch (e) {
+    setProgress({ phase: 'idle', percent: 0, manual });
+    throw new UpdateStepError('next', e);
+  }
+  markPending(latest.version);
+  setProgress({ phase: 'ready', percent: 100, version: latest.version, manual });
+  return 'downloaded';
+}
+
+/** 点「立即重启安装」：把排好的新包立刻切过去，页面会重新载入 */
+export async function applyUpdateNow(): Promise<{ ok: boolean; detail?: string }> {
+  if (!isNative()) return { ok: false, detail: '网页版不需要安装更新' };
+  const u = await plugin();
+  if (!u) return { ok: false, detail: '当前环境不支持热更' };
+  try {
+    await u.reload();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, detail: errorText(e) };
+  }
+}
+
+/** 「检查更新」：拉清单、比版本、下载、挂成下次启动生效；进度实时同步给界面 */
+export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
+  if (!isNative()) return { status: 'web' };
+
+  await bindUpdaterListeners();
+  setProgress({ phase: 'checking', percent: 0, manual: true });
+
+  const latest = await fetchManifest();
+  if (!latest) {
+    setProgress({ phase: 'idle', percent: 0, manual: true });
+    return {
+      status: 'failed',
+      step: 'manifest',
+      detail: '连不上更新源，检查一下网络后再试',
+    };
+  }
+
+  const current = await currentVersion();
+  try {
+    const result = await applyIfNewer(latest, true);
+    if (result === 'latest') {
+      setProgress({ phase: 'idle', percent: 0, manual: true });
+      return { status: 'latest', current, latestVersion: latest.version };
+    }
+    return { status: 'ready', version: latest.version };
+  } catch (e) {
+    setProgress({ phase: 'idle', percent: 0, manual: true });
+    const step = e instanceof UpdateStepError ? e.step : 'download';
+    return { status: 'failed', step, detail: errorText(e) };
   }
 }
 
 /** 启动时静默检查一遍：有新版就下载好，下次打开自动生效 */
-export async function silentUpdate(): Promise<string | null> {
+export async function silentUpdate(): Promise<SilentUpdateResult | null> {
   if (!isNative()) return null;
-  const { latest } = await checkForUpdate();
-  if (!latest) return null;
-  const r = await applyUpdate(latest, true);
-  return r.kind === 'downloaded' ? r.version : null;
+  const justInstalled = await detectJustInstalled();
+  if (justInstalled) return { kind: 'completed', version: justInstalled };
+  try {
+    const latest = await fetchManifest();
+    if (!latest) return null;
+    const result = await applyIfNewer(latest, false);
+    return result === 'downloaded' ? { kind: 'downloaded', version: latest.version } : null;
+  } catch {
+    if (progress.phase !== 'completed' && !progress.manual) {
+      setProgress({ phase: 'idle', percent: 0, manual: false });
+    }
+    return null;
+  }
 }

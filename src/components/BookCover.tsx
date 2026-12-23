@@ -36,7 +36,7 @@ export default function BookCover({ title, author, hue, width, className = '', s
           className="text-white/55"
           style={{ fontSize: Math.max(6, width * 0.052), letterSpacing: '0.28em' }}
         >
-          拾页
+          Read
         </div>
         <div
           className="font-serif text-white"

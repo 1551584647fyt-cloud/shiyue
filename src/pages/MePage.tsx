@@ -1,38 +1,21 @@
 import { ChevronRight, Clock3, Info, RefreshCw, Trash2, User } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import TabBar from '@/components/TabBar';
+import UpdateSheet from '@/components/UpdateSheet';
 import { bookDb } from '@/lib/db';
 import { formatDuration, todayKey, useLibrary } from '@/lib/store';
-import { applyUpdate, checkForUpdate, currentVersion } from '@/lib/updater';
+import { currentVersion } from '@/lib/updater';
+import { useUpdateProgress } from '@/lib/useUpdateProgress';
 
 export default function MePage() {
-  const { books, progress, daily, settings, showToast } = useLibrary();
-  const [version, setVersion] = useState('1.0.0');
-  const [checking, setChecking] = useState(false);
+  const { books, progress, daily, settings } = useLibrary();
+  const [version, setVersion] = useState('1.1.0');
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const up = useUpdateProgress();
 
   useEffect(() => {
     void currentVersion().then(setVersion);
   }, []);
-
-  const checkUpdate = async () => {
-    if (checking) return;
-    setChecking(true);
-    showToast('正在检查更新…');
-    const { current, latest } = await checkForUpdate();
-    setVersion(current);
-    setChecking(false);
-    if (!latest) {
-      showToast(`已是最新版本 ${current}`);
-      return;
-    }
-    const ok = window.confirm(
-      `发现新版本 ${latest.version}${latest.notes ? `\n\n${latest.notes}` : ''}\n\n现在更新？界面会重启一下，书和阅读进度都不受影响。`,
-    );
-    if (!ok) return;
-    showToast('正在下载更新…');
-    const r = await applyUpdate(latest, false);
-    if (r.kind === 'failed') showToast(`更新失败：${r.reason}`);
-  };
 
   const stats = useMemo(() => {
     const today = daily[todayKey()] ?? 0;
@@ -110,8 +93,8 @@ export default function MePage() {
         <Row
           icon={<RefreshCw size={16} strokeWidth={1.9} />}
           label="检查更新"
-          value={`v${version}`}
-          onClick={() => void checkUpdate()}
+          value={up.phase === 'ready' ? '待重启安装' : `v${version}`}
+          onClick={() => setUpdateOpen(true)}
         />
         <Row
           icon={<Trash2 size={16} strokeWidth={1.9} />}
@@ -122,10 +105,12 @@ export default function MePage() {
       </div>
 
       <p className="px-8 py-8 text-center text-[10.5px] leading-relaxed text-muted">
-        拾页 v{version}
+        Read v{version}
         <br />
         支持 txt / epub 导入 · 分页阅读 · 字号字体背景可调
       </p>
+
+      <UpdateSheet open={updateOpen} onClose={() => setUpdateOpen(false)} />
 
       <TabBar />
     </div>

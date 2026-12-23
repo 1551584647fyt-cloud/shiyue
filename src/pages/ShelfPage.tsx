@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Search } from 'lucide-react';
+import { ChevronRight, FileUp, Loader2, Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BookCover from '@/components/BookCover';
@@ -40,9 +40,7 @@ export default function ShelfPage() {
       <header className="flex items-end justify-between px-5 pt-1 pb-3">
         <div>
           <h1 className="font-serif text-[26px] leading-none font-semibold tracking-[0.02em]">书架</h1>
-          <p className="mt-2 text-[11px] text-muted">
-            {books.length ? `共 ${books.length} 本` : '一本书都还没有'}
-          </p>
+          <p className="mt-2 text-[11px] text-muted">{books.length ? `共 ${books.length} 本` : '一本书都还没有'}</p>
         </div>
         <div className="flex items-center gap-1 pb-0.5">
           <button
@@ -76,6 +74,22 @@ export default function ShelfPage() {
           e.target.value = '';
         }}
       />
+
+      {!searching ? (
+        <button
+          onClick={() => fileRef.current?.click()}
+          disabled={busy}
+          className="tap-scale mx-5 mb-5 flex w-[calc(100%-40px)] items-center gap-3.5 rounded-2xl bg-gradient-to-br from-[#eef2ff] to-[#f7f8fb] p-4 text-left ring-1 ring-[#e2e8ff]"
+        >
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-accent shadow-sm">
+            {busy ? <Loader2 size={19} className="animate-spin" /> : <FileUp size={19} strokeWidth={1.9} />}
+          </div>
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-medium">从手机导入小说</div>
+            <div className="mt-0.5 text-[11px] text-muted">支持 txt / epub，GBK 编码也能认</div>
+          </div>
+        </button>
+      ) : null}
 
       {searching ? (
         <div className="px-5 pb-4">
@@ -141,9 +155,9 @@ export default function ShelfPage() {
           <div className="rounded-2xl border border-dashed border-line bg-white/60 px-6 py-12 text-center">
             <div className="font-serif text-[17px]">书架还空着</div>
             <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
-              点右上角的「＋」把手机里的 txt 或 epub 放进来，
+              点上面的「从手机导入小说」，
               <br />
-              也可以先去书城挑一本。
+              把手机里的 txt 或 epub 放进来。
             </p>
             <button
               onClick={() => fileRef.current?.click()}

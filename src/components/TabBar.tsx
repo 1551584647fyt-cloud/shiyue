@@ -1,9 +1,8 @@
-import { BookOpen, Compass, User } from 'lucide-react';
+import { BookOpen, User } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 const TABS = [
   { to: '/', label: '书架', Icon: BookOpen },
-  { to: '/store', label: '书城', Icon: Compass },
   { to: '/me', label: '我的', Icon: User },
 ];
 

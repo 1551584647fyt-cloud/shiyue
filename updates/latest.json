@@ -1,7 +1,7 @@
 {
-  "version": "1.0.1",
-  "url": "https://aka.doubaocdn.com/s/dVr1ignXXL",
-  "size": 146811,
-  "sha256": "4f06c4245c1c598f938b2bdb554b9cf3d26f019721257d514e107c48304f9e73",
-  "notes": "热更通道测试：界面无变化，只验证自动更新链路"
+  "version": "1.1.0",
+  "url": "https://aka.doubaocdn.com/s/i2cQnQTWtU",
+  "size": 148845,
+  "sha256": "adeb3b747411aa3a03dd472d9e69091b6d17ab2bf22822d7c58c00abdf0de24f",
+  "notes": "改名 Read；去掉书城页，「从手机导入小说」挪到书架；检查更新支持下载进度和立即重启安装"
 }
