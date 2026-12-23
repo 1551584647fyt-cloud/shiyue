@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.android/
+android/app/build/
+android/build/
+android/.gradle/
+shots/
+updates/*.zip
+*.log
+.chrome-test/
+.env.local
+*.apk
