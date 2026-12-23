@@ -1,5 +1,4 @@
 import { Check, Folder, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import Sheet from '@/components/Sheet';
 import type { BookGroup, BookMeta } from '@/lib/types';
 
@@ -9,33 +8,19 @@ type Props = {
   groups: BookGroup[];
   onClose: () => void;
   onSelect: (groupId: string | null) => void;
-  onCreate: (name: string) => string;
+  onNew: () => void;
 };
 
-/** 给书选分类：可选已有分类、未分类，也可以直接新建一个并放进去 */
+/** 给书选分类：可选已有分类、未分类，也可以去新建一个（新建输入框在上半屏，不会被键盘挡住） */
 export default function CategoryPickerSheet({
   open,
   book,
   groups,
   onClose,
   onSelect,
-  onCreate,
+  onNew,
 }: Props) {
-  const [name, setName] = useState('');
   const current = book?.groupId ?? null;
-
-  useEffect(() => {
-    if (open) setName('');
-  }, [open]);
-
-  const create = () => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const id = onCreate(trimmed);
-    if (!id) return;
-    setName('');
-    onSelect(id);
-  };
 
   return (
     <Sheet open={open} onClose={onClose} title="给书籍分类" maxHeight="64vh">
@@ -70,31 +55,18 @@ export default function CategoryPickerSheet({
             </button>
           ))}
           {!groups.length ? (
-            <div className="px-4 py-3 text-[11.5px] text-muted">还没有分类，在下面新建一个吧</div>
+            <div className="px-4 py-3 text-[11.5px] text-muted">还没有分类，点下面新建一个吧</div>
           ) : null}
         </div>
 
-        <div className="mt-4 flex gap-2">
-          <input
-            value={name}
-            maxLength={24}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') create();
-            }}
-            placeholder="新建分类，如：言情 / 悬疑"
-            className="min-w-0 flex-1 rounded-xl bg-paper px-3.5 py-2.5 text-[13px] outline-none ring-1 ring-line placeholder:text-muted/60 focus:ring-accent/40"
-          />
-          <button
-            type="button"
-            disabled={!name.trim()}
-            onClick={create}
-            className="flex shrink-0 items-center gap-1 rounded-xl bg-accent px-4 text-[12.5px] font-medium text-white disabled:opacity-40"
-          >
-            <Plus size={14} strokeWidth={2.2} />
-            新建
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onNew}
+          className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#eef1fb] py-3 text-[12.5px] font-medium text-accent active:opacity-80"
+        >
+          <Plus size={14} strokeWidth={2.2} />
+          新建分类
+        </button>
       </div>
     </Sheet>
   );

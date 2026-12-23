@@ -1,4 +1,4 @@
-import { ChevronLeft, List, Moon, Sun, Type } from 'lucide-react';
+import { ChevronLeft, List, Moon, SlidersHorizontal, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Sheet from '@/components/Sheet';
@@ -42,11 +42,22 @@ const FONT_OPTIONS: [ReaderSettings['font'], string][] = [
 const PAGE_TURN_OPTIONS: [ReaderSettings['pageTurn'], string][] = [
   ['slide', '滑动'],
   ['fade', '淡入'],
+  ['sim', '仿真'],
   ['none', '无动画'],
 ];
 
 /** 翻页动画时长：滑动比原来轻快一点 */
 const PAGE_TURN_MS = 150;
+/** 仿真翻页像纸页翻过去，稍微慢一点更自然 */
+const SIM_TURN_MS = 380;
+
+type TurnAnim = {
+  dir: 1 | -1;
+  mode: 'slide' | 'fade' | 'sim';
+  /** 仿真翻页时垫在上面的旧页内容；翻走前旧页是不透明的，不会和新页叠字 */
+  oldSlices?: Slice[];
+  key: number;
+};
 
 const THEMES = {
   paper: { bg: '#f6efdf', text: '#2f2a22', sub: '#9a907d', line: 'rgba(47,42,34,0.12)', accent: '#a07c59' },
@@ -82,7 +93,8 @@ export default function ReaderPage() {
     done: boolean;
     est: number;
   } | null>(null);
-  const [anim, setAnim] = useState<{ dir: 1 | -1 } | null>(null);
+  const [anim, setAnim] = useState<TurnAnim | null>(null);
+  const animSeq = useRef(0);
 
   const pendingOffset = useRef<number | null>(null);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -278,12 +290,28 @@ export default function ReaderPage() {
 
   const playAnim = (dir: 1 | -1) => {
     if (!pages.length) return;
-    if (settings.pageTurn === 'none') {
+    const mode = settings.pageTurn;
+    if (mode === 'none') {
       clearAnim();
       return;
     }
+    if (mode === 'sim') {
+      /* 仿真翻页：旧页盖在最上面翻走，新页先在底下铺好，两层都不透明 */
+      setAnim({
+        dir,
+        mode,
+        oldSlices: pages[page]?.slices ?? [],
+        key: ++animSeq.current,
+      });
+      if (animTimer.current) window.clearTimeout(animTimer.current);
+      animTimer.current = window.setTimeout(() => {
+        animTimer.current = null;
+        setAnim(null);
+      }, SIM_TURN_MS + 30);
+      return;
+    }
     /* 新页从侧边滑入 / 淡入，旧页不留在下面，避免两层文字叠在一起 */
-    setAnim({ dir });
+    setAnim({ dir, mode, key: ++animSeq.current });
     if (animTimer.current) window.clearTimeout(animTimer.current);
     animTimer.current = window.setTimeout(() => {
       animTimer.current = null;
@@ -413,6 +441,7 @@ export default function ReaderPage() {
   }
 
   const current = pages[page];
+  const simTurn = anim?.mode === 'sim' && anim.oldSlices ? anim : null;
 
   const renderSlices = (slices: Slice[]) =>
     slices.map((s, i) => (
@@ -459,16 +488,35 @@ export default function ReaderPage() {
         }}
       >
         {/* ref 放在没有内边距的这一层：拿到的才是真正能排字的宽高 */}
-        <div ref={areaRef} className="relative h-full w-full">
+        <div
+          ref={areaRef}
+          className="relative h-full w-full"
+          style={{ perspective: simTurn ? '1600px' : undefined }}
+        >
+          {simTurn ? (
+            <div
+              key={`flip-${simTurn.key}`}
+              className={`page-flip ${simTurn.dir > 0 ? 'page-flip-next' : 'page-flip-prev'}`}
+            >
+              <div
+                className="reader-page page-flip-face"
+                style={{ backgroundColor: theme.bg }}
+              >
+                {renderSlices(simTurn.oldSlices ?? [])}
+                <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_left,rgba(0,0,0,0.2),rgba(0,0,0,0.04)_42%,transparent_68%)]" />
+              </div>
+              <div className="page-flip-back" style={{ backgroundColor: theme.bg }} />
+            </div>
+          ) : null}
           <div
             key={`${chapter}-${page}`}
             className="reader-page absolute inset-0 z-[1]"
             style={{
               background: theme.bg,
               animation:
-                !anim || settings.pageTurn === 'none'
+                !anim || anim.mode === 'sim'
                   ? undefined
-                  : settings.pageTurn === 'fade'
+                  : anim.mode === 'fade'
                     ? `page-fade-in ${PAGE_TURN_MS}ms ease-out`
                     : `page-in-${anim.dir > 0 ? 'next' : 'prev'} ${PAGE_TURN_MS}ms cubic-bezier(0.22,0.61,0.36,1)`,
             }}
@@ -515,13 +563,8 @@ export default function ReaderPage() {
               {book.chapterList[chapter]?.title}
             </div>
           </div>
-          <button
-            onClick={() => setSheet('settings')}
-            className="tap-scale rounded-full p-2 text-[13px] font-medium"
-            aria-label="字体设置"
-          >
-            Aa
-          </button>
+          {/* 右侧留出和返回键同宽的空位，让中间书名保持居中；原来的 Aa 已删掉 */}
+          <div className="w-[38px] shrink-0" aria-hidden />
         </div>
       </div>
 
@@ -567,9 +610,9 @@ export default function ReaderPage() {
             icon={<List size={19} strokeWidth={1.9} />}
           />
           <ToolButton
-            label="字体"
+            label="设置"
             onClick={() => setSheet('settings')}
-            icon={<Type size={19} strokeWidth={1.9} />}
+            icon={<SlidersHorizontal size={19} strokeWidth={1.9} />}
           />
           <ToolButton
             label={night ? '日间' : '夜间'}
@@ -608,7 +651,7 @@ export default function ReaderPage() {
         </div>
       </Sheet>
 
-      {/* 字体 / 背景 */}
+      {/* 阅读设置 */}
       <Sheet
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}

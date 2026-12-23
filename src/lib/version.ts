@@ -1,6 +1,6 @@
 /** 版本号（读 package.json 的 version，构建时由 vite 注入），如 1.3.0 */
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.4';
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.5';
 
 /** 构建版本戳（年月日时分，12 位），热更新比新旧用，如 202612231430 */
 export const BUILD_STAMP: string =

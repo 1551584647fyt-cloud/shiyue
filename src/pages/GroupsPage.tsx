@@ -28,6 +28,62 @@ const TINTS = [
 
 const tintOf = (idx: number) => TINTS[((idx % TINTS.length) + TINTS.length) % TINTS.length];
 
+/** 微信读书式叠页封面：最多三本错落叠放，没有书时显示一个浅色分类占位图标 */
+function CoverStack({
+  books,
+  tint,
+}: {
+  books: BookMeta[];
+  tint?: { bg: string; fg: string };
+}) {
+  const covers = books.slice(0, 3);
+  if (!covers.length) {
+    return (
+      <div className="relative mx-auto flex h-[127px] w-[108px] items-end justify-start">
+        <div
+          className="mb-2 flex h-[112px] w-[84px] items-center justify-center rounded-[8px] border border-dashed border-black/10"
+          style={{ background: tint?.bg ?? '#f1f2f4', color: tint?.fg ?? '#7c8492' }}
+        >
+          <Folder size={28} strokeWidth={1.5} />
+        </div>
+      </div>
+    );
+  }
+
+  const layout =
+    covers.length === 1
+      ? [{ left: 0, top: 9, rot: 0, z: 3 }]
+      : covers.length === 2
+        ? [
+            { left: 0, top: 14, rot: -2.4, z: 2 },
+            { left: 16, top: 3, rot: 2.4, z: 3 },
+          ]
+        : [
+            { left: 0, top: 14, rot: -3, z: 1 },
+            { left: 12, top: 2, rot: 0, z: 3 },
+            { left: 24, top: 14, rot: 3, z: 2 },
+          ];
+
+  return (
+    <div className="relative mx-auto h-[127px] w-[108px]">
+      {covers.map((b, i) => (
+        <div
+          key={b.id}
+          className="absolute transition-transform duration-200"
+          style={{
+            left: layout[i].left,
+            top: layout[i].top,
+            zIndex: layout[i].z,
+            transform: `rotate(${layout[i].rot}deg)`,
+          }}
+        >
+          <BookCover title={b.title} author={b.author} hue={b.hue} width={84} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 type PromptState = { mode: 'new' } | { mode: 'rename'; group: BookGroup };
 
 export default function GroupsPage() {
@@ -103,50 +159,27 @@ export default function GroupsPage() {
   const renderCard = (group: BookGroup, idx: number) => {
     const list = booksOf(group.id);
     const tint = tintOf(idx);
+    /* 参考微信读书「书架 → 分类」：三列、无白卡、叠页封面 + 大号分类名 + 灰色本数 */
     return (
-      <div
-        key={group.id}
-        className="relative overflow-hidden rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(20,24,33,0.04),0_10px_26px_-20px_rgba(20,24,33,0.35)]"
-      >
+      <div key={group.id} className="relative">
         <button
           type="button"
-          className="block w-full text-left"
+          className="tap-scale block w-full text-left"
           onClick={() => setSelectedId(group.id)}
         >
-          <div className="flex h-[52px] items-end">
-            {list.length ? (
-              <div className="flex items-end">
-                {list.slice(0, 3).map((b, i) => (
-                  <div
-                    key={b.id}
-                    className="relative"
-                    style={{ marginLeft: i ? -12 : 0, zIndex: 3 - i }}
-                  >
-                    <BookCover title={b.title} author={b.author} hue={b.hue} width={34} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div
-                className="flex h-11 w-11 items-center justify-center rounded-xl"
-                style={{ background: tint.bg, color: tint.fg }}
-              >
-                <Folder size={20} strokeWidth={1.8} />
-              </div>
-            )}
-          </div>
-          <div className="mt-3 truncate pr-4 text-[13.5px] leading-tight font-medium">
+          <CoverStack books={list} tint={tint} />
+          <div className="mt-3 truncate text-[15px] leading-tight font-semibold text-ink">
             {group.name}
           </div>
-          <div className="mt-1 text-[10.5px] text-muted">{list.length} 本书</div>
+          <div className="mt-1.5 text-[11.5px] leading-none text-muted">{list.length} 本书</div>
         </button>
         <button
           type="button"
           aria-label={`管理分类${group.name}`}
           onClick={() => setActionGroup(group)}
-          className="absolute top-1.5 right-1.5 rounded-full p-2 text-muted active:bg-paper"
+          className="absolute -top-1 -right-1 z-10 rounded-full bg-white/90 p-1.5 text-muted shadow-[0_1px_4px_rgba(20,24,33,0.14)] ring-1 ring-black/5 backdrop-blur active:bg-paper"
         >
-          <MoreHorizontal size={17} strokeWidth={2} />
+          <MoreHorizontal size={15} strokeWidth={2} />
         </button>
       </div>
     );
@@ -196,42 +229,20 @@ export default function GroupsPage() {
             </div>
           ) : null}
 
-          <div className="grid grid-cols-2 gap-3 px-5">
+          <div className="grid grid-cols-3 gap-x-3 gap-y-6 px-4">
             {groups.map((g, i) => renderCard(g, i))}
             {books.length > 0 ? (
-              <div
-                className={`relative overflow-hidden rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(20,24,33,0.04),0_10px_26px_-20px_rgba(20,24,33,0.35)] ${
-                  groups.length === 0 ? 'col-span-2' : ''
-                }`}
-              >
+              <div className="relative">
                 <button
                   type="button"
-                  className="block w-full text-left"
+                  className="tap-scale block w-full text-left"
                   onClick={() => setSelectedId('none')}
                 >
-                  <div className="flex h-[52px] items-end">
-                    {uncategorized.length ? (
-                      <div className="flex items-end">
-                        {uncategorized.slice(0, 3).map((b, i) => (
-                          <div
-                            key={b.id}
-                            className="relative"
-                            style={{ marginLeft: i ? -12 : 0, zIndex: 3 - i }}
-                          >
-                            <BookCover title={b.title} author={b.author} hue={b.hue} width={34} />
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#f1f2f4] text-muted">
-                        <Folder size={20} strokeWidth={1.8} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="mt-3 truncate pr-4 text-[13.5px] leading-tight font-medium">
+                  <CoverStack books={uncategorized} />
+                  <div className="mt-3 truncate text-[15px] leading-tight font-semibold text-ink">
                     未分类
                   </div>
-                  <div className="mt-1 text-[10.5px] text-muted">
+                  <div className="mt-1.5 text-[11.5px] leading-none text-muted">
                     {uncategorized.length} 本书
                   </div>
                 </button>

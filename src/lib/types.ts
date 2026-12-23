@@ -51,6 +51,6 @@ export type ReaderSettings = {
   lineHeight: number;
   font: 'serif' | 'sans' | 'xiaolai' | 'wenkai' | 'fangsong' | 'harmony' | 'zhisong' | 'xihei';
   theme: 'paper' | 'white' | 'green' | 'mist' | 'rose' | 'lavender' | 'night';
-  /** 翻页方式：slide 滑动 / fade 淡入 / none 无动画 */
-  pageTurn: 'slide' | 'fade' | 'none';
+  /** 翻页方式：slide 滑动 / fade 淡入 / none 无动画 / sim 仿真翻页 */
+  pageTurn: 'slide' | 'fade' | 'none' | 'sim';
 };

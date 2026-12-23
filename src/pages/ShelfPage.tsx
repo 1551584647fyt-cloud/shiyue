@@ -30,6 +30,7 @@ export default function ShelfPage() {
   const [keyword, setKeyword] = useState('');
   const [menu, setMenu] = useState<BookMenuAnchor | null>(null);
   const [categoryBook, setCategoryBook] = useState<BookMeta | null>(null);
+  const [newGroupBook, setNewGroupBook] = useState<BookMeta | null>(null);
   const [renameBook, setRenameBook] = useState<BookMeta | null>(null);
   const [authorBook, setAuthorBook] = useState<BookMeta | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BookMeta | null>(null);
@@ -135,6 +136,16 @@ export default function ShelfPage() {
     showToast(groupId ? '已加入分类' : '已设为未分类');
   };
 
+  const createGroupForBook = (name: string) => {
+    const target = newGroupBook;
+    setNewGroupBook(null);
+    if (!target) return;
+    const id = addGroup(name);
+    if (!id) return;
+    updateBookMeta(target.id, { groupId: id });
+    showToast('已加入新分类');
+  };
+
   const sorted = useMemo(() => {
     const score = (id: string) => progress[id]?.updatedAt ?? 0;
     return [...books].sort((a, b) => score(b.id) - score(a.id) || b.addedAt - a.addedAt);
@@ -220,7 +231,7 @@ export default function ShelfPage() {
         }`}
       >
         <div className="overflow-hidden">
-          <div className="px-5 pb-4">
+          <div className="px-5 pt-1 pb-4">
             <div className="relative">
               <Search
                 size={15}
@@ -233,7 +244,7 @@ export default function ShelfPage() {
                 onChange={(e) => setKeyword(e.target.value)}
                 tabIndex={searching ? 0 : -1}
                 placeholder="搜书名、作者"
-                className="w-full rounded-xl bg-white py-2.5 pr-8 pl-8 text-[13px] outline-none ring-1 ring-line placeholder:text-muted/60 focus:ring-accent/40"
+                className="search-input w-full rounded-xl border border-line bg-white py-2.5 pr-8 pl-8 text-[13px] outline-none placeholder:text-muted/60"
               />
               {keyword ? (
                 <button
@@ -309,7 +320,23 @@ export default function ShelfPage() {
         groups={groups}
         onClose={() => setCategoryBook(null)}
         onSelect={chooseGroup}
-        onCreate={addGroup}
+        onNew={() => {
+          const target = categoryBook;
+          setCategoryBook(null);
+          if (target) setNewGroupBook(target);
+        }}
+      />
+
+      <PromptSheet
+        open={newGroupBook !== null}
+        title="新建分类"
+        hint="创建后会直接把这本书放进去"
+        placeholder="输入分类名称，如：言情 / 悬疑"
+        initialValue=""
+        maxLength={24}
+        confirmText="创建"
+        onClose={() => setNewGroupBook(null)}
+        onConfirm={createGroupForBook}
       />
 
       <PromptSheet

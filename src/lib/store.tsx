@@ -154,7 +154,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       ? (raw.theme as ReaderSettings['theme'])
       : DEFAULT_SETTINGS.theme;
     const pageTurn: ReaderSettings['pageTurn'] =
-      raw.pageTurn === 'fade' || raw.pageTurn === 'none' ? raw.pageTurn : 'slide';
+      raw.pageTurn === 'fade' || raw.pageTurn === 'none' || raw.pageTurn === 'sim'
+        ? raw.pageTurn
+        : 'slide';
     const next: ReaderSettings = {
       fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : DEFAULT_SETTINGS.fontSize,
       lineHeight:

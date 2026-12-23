@@ -34,8 +34,9 @@ export function morandiPair(hue: number): { top: string; bottom: string } {
 /** 没有封面图，就按书生成一张莫兰迪字封面：同一本书每次颜色都一样 */
 export default function BookCover({ title, author, hue, width, className = '', style, synced }: Props) {
   const pair = morandiPair(hue);
-  const titleSize = Math.max(10, Math.min(24, width * 0.145));
-  const badge = Math.max(14, Math.round(width * 0.2));
+  /* 字号随封面宽度等比缩放：小图标/缩略封面上，书名、Read 和作者都跟着缩小，不溢出不裁切 */
+  const titleSize = Math.max(4.2, Math.min(24, width * 0.145));
+  const badge = Math.max(10, Math.round(width * 0.2));
   return (
     <div
       className={`cover shrink-0 ${className}`}
@@ -66,8 +67,8 @@ export default function BookCover({ title, author, hue, width, className = '', s
       <div
         className="relative z-[3] flex h-full flex-col justify-between"
         style={{
-          paddingLeft: Math.round(width * 0.17),
-          paddingRight: Math.round(width * (synced && width < 64 ? 0.34 : 0.11)),
+          paddingLeft: Math.round(width * 0.15),
+          paddingRight: Math.round(width * (synced && width < 64 ? 0.34 : 0.09)),
           paddingTop: Math.round(width * 0.12),
           paddingBottom: Math.round(width * 0.11),
         }}
@@ -75,8 +76,9 @@ export default function BookCover({ title, author, hue, width, className = '', s
         <div
           style={{
             color: 'rgba(252,249,243,0.72)',
-            fontSize: Math.max(6, width * 0.052),
-            letterSpacing: '0.28em',
+            fontSize: Math.min(6, Math.max(3, width * 0.062)),
+            lineHeight: 1.1,
+            letterSpacing: width < 60 ? '0.16em' : '0.28em',
           }}
         >
           Read
@@ -98,7 +100,7 @@ export default function BookCover({ title, author, hue, width, className = '', s
         </div>
         <div
           className="truncate"
-          style={{ color: 'rgba(252,249,243,0.72)', fontSize: Math.max(6, width * 0.062) }}
+          style={{ color: 'rgba(252,249,243,0.72)', fontSize: Math.min(6.5, Math.max(3, width * 0.07)) }}
         >
           {author}
         </div>
@@ -114,7 +116,7 @@ export default function BookCover({ title, author, hue, width, className = '', s
           }}
           aria-label="已同步到云端"
         >
-          <Check size={Math.max(8, Math.round(badge * 0.62))} strokeWidth={3} />
+          <Check size={Math.max(6, Math.round(badge * 0.62))} strokeWidth={3} />
         </span>
       ) : null}
     </div>

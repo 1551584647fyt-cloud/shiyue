@@ -127,6 +127,11 @@
   display: none;
 }
 
+/* 搜索框：聚焦时整圈蓝边都在，外层 overflow-hidden 不会再把顶边裁掉 */
+.search-input:focus {
+  border-color: rgb(43 92 230 / 60%);
+}
+
 /* ── 书籍封面 ───────────────────────────────────────── */
 .cover {
   position: relative;
@@ -267,6 +272,77 @@
   to {
     opacity: 1;
   }
+}
+
+/* 仿真翻页：旧页像一张纸沿书脊翻走，背后是已经铺好的新页，不叠字 */
+.page-flip {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  will-change: transform;
+  pointer-events: none;
+}
+.page-flip-next {
+  transform-origin: left center;
+  animation: page-flip-next 380ms cubic-bezier(0.36, 0.08, 0.24, 1) both;
+}
+.page-flip-prev {
+  transform-origin: right center;
+  animation: page-flip-prev 380ms cubic-bezier(0.36, 0.08, 0.24, 1) both;
+}
+.page-flip-face,
+.page-flip-back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.page-flip-face {
+  box-shadow: 14px 0 26px -14px rgb(20 18 14 / 35%);
+}
+.page-flip-back {
+  transform: rotateY(180deg);
+  background-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / 16%),
+    rgb(0 0 0 / 2%) 48%,
+    rgb(255 255 255 / 4%)
+  );
+  box-shadow: inset 22px 0 30px -24px rgb(0 0 0 / 50%);
+}
+@keyframes page-flip-next {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(-180deg);
+  }
+}
+@keyframes page-flip-prev {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(180deg);
+  }
+}
+
+/* 输入弹层：贴上半屏落下，键盘弹起来也挡不住 */
+@keyframes prompt-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.prompt-top {
+  animation: prompt-drop 0.22s cubic-bezier(0.22, 0.8, 0.3, 1) both;
 }
 
 /* 长按菜单：像 iPad 那种白底圆角浮层，从按压位置轻轻弹出 */
