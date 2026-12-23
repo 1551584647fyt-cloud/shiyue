@@ -20,8 +20,13 @@ export const CLOUD_SQL = `create table if not exists public.read_sync (
 alter table public.read_sync enable row level security;
 
 drop policy if exists "read_sync_all" on public.read_sync;
-create policy "read_sync_all" on public.read_sync
-  for all using (true) with check (true);`;
+drop policy if exists "read_sync_code" on public.read_sync;
+create policy "read_sync_code" on public.read_sync
+  for all
+  using (code = current_setting('request.headers', true)::json->>'x-sync-code')
+  with check (code = current_setting('request.headers', true)::json->>'x-sync-code');
+
+grant select, insert, update, delete on table public.read_sync to anon, authenticated;`;
 export const CLOUD_SETUP_SQL = CLOUD_SQL;
 
 export type CloudConfig = {
@@ -31,6 +36,14 @@ export type CloudConfig = {
   lastSyncAt: number;
   lastError?: string;
 };
+
+/* Read 专用 Supabase 项目的默认连接：打开 App 就自动连上云端。
+   anon key 是客户端公开 key，表按请求头里的同步码做 RLS，只有带同一个同步码才读得到数据。 */
+export const DEFAULT_CLOUD_CONFIG = {
+  url: 'https://fbobbegriesacuqdorek.supabase.co',
+  key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZib2JiZWdyaWVzYWN1cWRvcmVrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwMDU5ODAsImV4cCI6MjExMzU4MTk4MH0.Vuw0H-yhpxuSB6UBydSo-bRhJjXYgMuStDRp1rpacK4',
+  code: 'read-yuting-7q3m9x',
+} as const;
 
 export type CloudRow = {
   kind: 'book' | 'progress' | 'deleted';
@@ -79,8 +92,11 @@ const emit = (name: string) => {
 };
 
 export const loadCloudConfig = (): CloudConfig | null => {
-  const raw = readJson<CloudConfig | null>(CONFIG_KEY, null);
-  if (!raw || !raw.url || !raw.key || !raw.code) return null;
+  const raw = readJson<(CloudConfig & { disabled?: boolean }) | null>(CONFIG_KEY, null);
+  if (raw?.disabled) return null;
+  if (!raw || !raw.url || !raw.key || !raw.code) {
+    return { ...DEFAULT_CLOUD_CONFIG, lastSyncAt: 0 };
+  }
   return {
     url: normalizeCloudUrl(raw.url),
     key: raw.key.trim(),
@@ -98,11 +114,8 @@ export const saveCloudConfig = (config: CloudConfig | null) => {
       code: config.code.trim().toLowerCase(),
     });
   } else {
-    try {
-      localStorage.removeItem(CONFIG_KEY);
-    } catch {
-      /* ignore */
-    }
+    /* 记一个「已主动断开」标记，不然 loadCloudConfig 会又回到默认云端 */
+    writeJson(CONFIG_KEY, { disabled: true });
   }
   emit('read:cloud');
 };
@@ -157,6 +170,7 @@ const TABLE = 'read_sync';
 const headers = (config: CloudConfig) => ({
   apikey: config.key,
   Authorization: `Bearer ${config.key}`,
+  'x-sync-code': config.code,
   'Content-Type': 'application/json',
 });
 

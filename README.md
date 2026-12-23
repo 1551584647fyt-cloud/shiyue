@@ -5,7 +5,7 @@
 
 - 应用名：Read（之前叫「拾页」，1.1.0 起改名，包名不变）
 - 包名：`com.fangyuting.shiyue`
-- 版本：1.2.1
+- 版本：1.2.2
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind v4 + Capacitor 7（Android WebView）
 - 在线版（网页，也是热更新清单/包的托管站点）：https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs
 
@@ -116,18 +116,20 @@ tools/                   自测脚本（CDP 截图）、hot-update.mjs（打热�
 
 ## 云端同步（Supabase）
 
-「我的 → 云端同步」里填 Supabase 项目的 Project URL、anon public key 和同步码（至少 4 位，各设备填一样）。
-第一次使用先点「复制建表语句」，去 Supabase 后台 → SQL Editor 跑一次，再回来点「保存并同步」。
+v1.2.2 起内置了 Read 专用的 Supabase 项目（`DEFAULT_CLOUD_CONFIG`，在 `src/lib/cloud.ts`），打开 App 就会自动连接并同步，不需要手动填 key；两台设备装同一个版本自动就是同一个同步码。
+「我的 → 云端同步」里仍可看状态、立即同步、改配置或断开云端（断开后会记住「已断开」，不会被默认配置自动连回去）。
 
-表 `public.read_sync` 一行存一条数据：`kind = book` 存整本书（含正文），`kind = progress` 存阅读进度，`kind = deleted` 是删除墓碑（避免别的设备把删掉的书又同步回来）。
-删除书时本地和云端一起删，阅读时长统计不动。启动 2.5 秒后和回到前台时自动同步；翻页/导入也会在几秒后自动同步。
+- 项目：`https://fbobbegriesacuqdorek.supabase.co`（Read，免费版）
+- 表 `public.read_sync`：一行存一条数据，`kind = book` 整本书（含正文）、`kind = progress` 阅读进度、`kind = deleted` 删除墓碑
+- 权限：RLS 按请求头 `x-sync-code` 校验（`code = current_setting('request.headers', true)::json->>'x-sync-code'`），只带 anon key 不带同步码读不到任何行；App 每次请求都带 `x-sync-code`
+- 删除书时本地和云端一起删，阅读时长统计不动；启动 2.5 秒后和回到前台时自动同步，翻页/导入也会在几秒后自动同步
 
 ## 热更（改界面不用重装 APK，和手帳同一套）
 
 用的是 `@capgo/capacitor-updater`，但**不走 capgo 的服务器**（`autoUpdate: false`、`statsUrl` 为空），清单和包都放在自己的线上站点（妙搭）`updates/` 下，随 `lark-cli apps +deploy` 一起部署。
 
 - 站点：`https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs`（app_id `app_17mhnf30bjs`，公开访问）
-- 清单：`{站点}/updates/latest.json` → `{ version: "202612231418"(12 位构建戳), appVersion: "1.2.1", url: "{站点}/updates/bundle-<戳>.zip", checksum: "<zip 的 SHA-256>", builtAt }`
+- 清单：`{站点}/updates/latest.json` → `{ version: "202612231418"(12 位构建戳), appVersion: "1.2.2", url: "{站点}/updates/bundle-<戳>.zip", checksum: "<zip 的 SHA-256>", builtAt }`
 - 读取方式：`CapacitorHttp.get` 原生 HTTP 拉清单（线上域名跨域，还会 302 跳到 CDN，原生 HTTP 不吃 CORS、能顺着跳转），不再走 GitHub API，秒开
 - 比新旧：`vite.config.ts` 每次构建盖一个年月日分构建戳 `__BUILD_VERSION__`，`latest.version <= 当前构建戳` 就算最新；装上新 APK 后不会被旧包倒灌
 - 逻辑：启动 3 秒后静默检查 → 有新版 `download({ url, version, checksum })`（checksum 必须是 zip 的 SHA-256）→ `next()` 挂起，下次启动生效；下载/安装/待重启时页面底部出现全局更新浮条（我的页里由弹层展示，不重复）
