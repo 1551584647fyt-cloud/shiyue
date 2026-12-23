@@ -1,16 +1,9 @@
-import {
-  ChevronLeft,
-  Folder,
-  FolderPlus,
-  MoreHorizontal,
-  PencilLine,
-  Plus,
-  Trash2,
-} from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, Folder, FolderPlus, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BookCover from '@/components/BookCover';
 import BookTile from '@/components/BookTile';
+import GroupActionMenu, { type GroupMenuAnchor } from '@/components/GroupActionMenu';
 import PromptSheet from '@/components/PromptSheet';
 import Sheet from '@/components/Sheet';
 import TabBar from '@/components/TabBar';
@@ -28,6 +21,10 @@ const TINTS = [
 
 const tintOf = (idx: number) => TINTS[((idx % TINTS.length) + TINTS.length) % TINTS.length];
 
+/** 和书架封面保持同一尺寸与 3:4 比例，切 tab 时视觉高度一致 */
+const COVER_W = 106;
+const FLUID_COVER = { width: '100%', height: 'auto', aspectRatio: '3 / 4' } as const;
+
 /** 微信读书式叠页封面：最多三本错落叠放，没有书时显示一个浅色分类占位图标 */
 function CoverStack({
   books,
@@ -39,12 +36,12 @@ function CoverStack({
   const covers = books.slice(0, 3);
   if (!covers.length) {
     return (
-      <div className="relative mx-auto flex h-[127px] w-[108px] items-end justify-start">
+      <div className="relative aspect-[3/4] w-full">
         <div
-          className="mb-2 flex h-[112px] w-[84px] items-center justify-center rounded-[8px] border border-dashed border-black/10"
+          className="absolute inset-0 flex items-center justify-center rounded-[8px] border border-dashed border-black/10"
           style={{ background: tint?.bg ?? '#f1f2f4', color: tint?.fg ?? '#7c8492' }}
         >
-          <Folder size={28} strokeWidth={1.5} />
+          <Folder size={30} strokeWidth={1.5} />
         </div>
       </div>
     );
@@ -52,32 +49,38 @@ function CoverStack({
 
   const layout =
     covers.length === 1
-      ? [{ left: 0, top: 9, rot: 0, z: 3 }]
+      ? [{ transform: 'none', z: 3, dim: false }]
       : covers.length === 2
         ? [
-            { left: 0, top: 14, rot: -2.4, z: 2 },
-            { left: 16, top: 3, rot: 2.4, z: 3 },
+            { transform: 'translate3d(4px, -3px, 0) rotate(2deg)', z: 1, dim: true },
+            { transform: 'translate3d(0, 0, 0)', z: 3, dim: false },
           ]
         : [
-            { left: 0, top: 14, rot: -3, z: 1 },
-            { left: 12, top: 2, rot: 0, z: 3 },
-            { left: 24, top: 14, rot: 3, z: 2 },
+            { transform: 'translate3d(-4px, 3px, 0) rotate(-2.4deg)', z: 1, dim: true },
+            { transform: 'translate3d(0, 0, 0)', z: 3, dim: false },
+            { transform: 'translate3d(5px, 3px, 0) rotate(2.4deg)', z: 2, dim: true },
           ];
 
   return (
-    <div className="relative mx-auto h-[127px] w-[108px]">
+    <div className="relative aspect-[3/4] w-full">
       {covers.map((b, i) => (
         <div
           key={b.id}
-          className="absolute transition-transform duration-200"
+          className="absolute inset-0"
           style={{
-            left: layout[i].left,
-            top: layout[i].top,
             zIndex: layout[i].z,
-            transform: `rotate(${layout[i].rot}deg)`,
+            transform: layout[i].transform,
+            filter: layout[i].dim ? 'brightness(0.965)' : undefined,
           }}
         >
-          <BookCover title={b.title} author={b.author} hue={b.hue} width={84} />
+          <BookCover
+            title={b.title}
+            author={b.author}
+            hue={b.hue}
+            width={COVER_W}
+            className="w-full"
+            style={FLUID_COVER}
+          />
         </div>
       ))}
     </div>
@@ -100,14 +103,69 @@ export default function GroupsPage() {
   const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | 'none' | null>(null);
   const [prompt, setPrompt] = useState<PromptState | null>(null);
-  const [actionGroup, setActionGroup] = useState<BookGroup | null>(null);
+  const [groupMenu, setGroupMenu] = useState<GroupMenuAnchor | null>(null);
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<BookGroup | null>(null);
+
+  const groupPressRef = useRef({ timer: 0, longFired: false, x: 0, y: 0 });
 
   useEffect(() => {
     if (selectedId && selectedId !== 'none' && !groups.some((g) => g.id === selectedId)) {
       setSelectedId(null);
     }
   }, [groups, selectedId]);
+
+  useEffect(
+    () => () => {
+      if (groupPressRef.current.timer) window.clearTimeout(groupPressRef.current.timer);
+    },
+    [],
+  );
+
+  const clearGroupPress = () => {
+    if (groupPressRef.current.timer) {
+      window.clearTimeout(groupPressRef.current.timer);
+      groupPressRef.current.timer = 0;
+    }
+  };
+
+  const startGroupPress = (e: React.PointerEvent, group: BookGroup | null) => {
+    if (!group) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearGroupPress();
+    groupPressRef.current.longFired = false;
+    groupPressRef.current.x = e.clientX;
+    groupPressRef.current.y = e.clientY;
+    groupPressRef.current.timer = window.setTimeout(() => {
+      groupPressRef.current.timer = 0;
+      groupPressRef.current.longFired = true;
+      try {
+        navigator.vibrate?.(8);
+      } catch {
+        /* 不支持震动就算了 */
+      }
+      setGroupMenu({ group, x: groupPressRef.current.x, y: groupPressRef.current.y });
+    }, 480);
+  };
+
+  const moveGroupPress = (e: React.PointerEvent) => {
+    if (!groupPressRef.current.timer) return;
+    if (
+      Math.abs(e.clientX - groupPressRef.current.x) > 10 ||
+      Math.abs(e.clientY - groupPressRef.current.y) > 10
+    ) {
+      clearGroupPress();
+    }
+  };
+
+  const endGroupPress = () => clearGroupPress();
+
+  const openGroup = (id: string | 'none') => {
+    if (groupPressRef.current.longFired) {
+      groupPressRef.current.longFired = false;
+      return;
+    }
+    setSelectedId(id);
+  };
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
 
@@ -159,27 +217,25 @@ export default function GroupsPage() {
   const renderCard = (group: BookGroup, idx: number) => {
     const list = booksOf(group.id);
     const tint = tintOf(idx);
-    /* 参考微信读书「书架 → 分类」：三列、无白卡、叠页封面 + 大号分类名 + 灰色本数 */
+    /* 参考微信读书「书架 → 分类」：三列、无白卡、叠页封面 + 大号分类名 + 灰色本数；长按分类修改 */
     return (
       <div key={group.id} className="relative">
         <button
           type="button"
-          className="tap-scale block w-full text-left"
-          onClick={() => setSelectedId(group.id)}
+          className="tap-scale block w-full touch-manipulation text-left select-none"
+          onClick={() => openGroup(group.id)}
+          onPointerDown={(e) => startGroupPress(e, group)}
+          onPointerMove={moveGroupPress}
+          onPointerUp={endGroupPress}
+          onPointerCancel={endGroupPress}
+          onPointerLeave={endGroupPress}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <CoverStack books={list} tint={tint} />
-          <div className="mt-3 truncate text-[15px] leading-tight font-semibold text-ink">
+          <div className="mt-2 truncate text-[14px] leading-tight font-semibold text-ink">
             {group.name}
           </div>
-          <div className="mt-1.5 text-[11.5px] leading-none text-muted">{list.length} 本书</div>
-        </button>
-        <button
-          type="button"
-          aria-label={`管理分类${group.name}`}
-          onClick={() => setActionGroup(group)}
-          className="absolute -top-1 -right-1 z-10 rounded-full bg-white/90 p-1.5 text-muted shadow-[0_1px_4px_rgba(20,24,33,0.14)] ring-1 ring-black/5 backdrop-blur active:bg-paper"
-        >
-          <MoreHorizontal size={15} strokeWidth={2} />
+          <div className="mt-0.5 text-[11px] leading-tight text-muted">{list.length} 本书</div>
         </button>
       </div>
     );
@@ -224,25 +280,26 @@ export default function GroupsPage() {
               <p className="mt-1.5 text-[12px] leading-relaxed text-muted">
                 点右上角「新建分类」，
                 <br />
-                再在书架长按一本书 → 给书籍分类
+                再在书架长按一本书 → 添加类别
               </p>
             </div>
           ) : null}
 
-          <div className="grid grid-cols-3 gap-x-3 gap-y-6 px-4">
+          <div className="grid grid-cols-3 gap-x-4 gap-y-6 px-5">
             {groups.map((g, i) => renderCard(g, i))}
             {books.length > 0 ? (
               <div className="relative">
                 <button
                   type="button"
-                  className="tap-scale block w-full text-left"
-                  onClick={() => setSelectedId('none')}
+                  className="tap-scale block w-full touch-manipulation text-left select-none"
+                  onClick={() => openGroup('none')}
+                  onContextMenu={(e) => e.preventDefault()}
                 >
                   <CoverStack books={uncategorized} />
-                  <div className="mt-3 truncate text-[15px] leading-tight font-semibold text-ink">
+                  <div className="mt-2 truncate text-[14px] leading-tight font-semibold text-ink">
                     未分类
                   </div>
-                  <div className="mt-1.5 text-[11.5px] leading-none text-muted">
+                  <div className="mt-0.5 text-[11px] leading-tight text-muted">
                     {uncategorized.length} 本书
                   </div>
                 </button>
@@ -273,22 +330,20 @@ export default function GroupsPage() {
                 <Folder size={17} strokeWidth={1.8} />
               </span>
             )}
-            <div className="min-w-0 flex-1">
+            <div
+              className="min-w-0 flex-1 touch-manipulation select-none"
+              onPointerDown={(e) => startGroupPress(e, selectedGroup ?? null)}
+              onPointerMove={moveGroupPress}
+              onPointerUp={endGroupPress}
+              onPointerCancel={endGroupPress}
+              onPointerLeave={endGroupPress}
+              onContextMenu={(e) => e.preventDefault()}
+            >
               <h1 className="truncate font-serif text-[21px] leading-tight font-semibold">
                 {selectedNone ? '未分类' : (selectedGroup?.name ?? '分类')}
               </h1>
               <p className="mt-1 text-[10.5px] text-muted">{detailBooks.length} 本书</p>
             </div>
-            {selectedGroup ? (
-              <button
-                type="button"
-                aria-label="管理分类"
-                onClick={() => setActionGroup(selectedGroup)}
-                className="tap-scale shrink-0 rounded-full p-2 text-muted"
-              >
-                <MoreHorizontal size={19} strokeWidth={2} />
-              </button>
-            ) : null}
           </header>
 
           {detailBooks.length ? (
@@ -310,7 +365,7 @@ export default function GroupsPage() {
             <div className="mx-5 rounded-2xl border border-dashed border-line bg-white/60 px-6 py-11 text-center">
               <div className="font-serif text-[15px]">这个分类里还没有书</div>
               <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                去书架长按一本书 → 给书籍分类
+                去书架长按一本书 → 添加类别
               </p>
               <button
                 type="button"
@@ -324,43 +379,18 @@ export default function GroupsPage() {
         </>
       )}
 
-      {/* 分类操作：重命名 / 删除 */}
-      <Sheet
-        open={actionGroup !== null}
-        onClose={() => setActionGroup(null)}
-        title={actionGroup?.name ?? '分类管理'}
-        maxHeight="42vh"
-      >
-        <div className="px-5 pb-6">
-          <div className="mb-3 text-[11.5px] text-muted">共 {actionGroup ? booksOf(actionGroup.id).length : 0} 本书</div>
-          <div className="overflow-hidden rounded-2xl bg-paper/80">
-            <button
-              type="button"
-              onClick={() => {
-                const g = actionGroup;
-                setActionGroup(null);
-                if (g) setPrompt({ mode: 'rename', group: g });
-              }}
-              className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left text-[13.5px] active:bg-white/60"
-            >
-              <PencilLine size={17} strokeWidth={1.8} className="text-ink-2" />
-              重命名分类
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const g = actionGroup;
-                setActionGroup(null);
-                if (g) setDeleteGroupTarget(g);
-              }}
-              className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[13.5px] text-[#e0483e] active:bg-white/60"
-            >
-              <Trash2 size={17} strokeWidth={1.8} />
-              删除分类
-            </button>
-          </div>
-        </div>
-      </Sheet>
+      <GroupActionMenu
+        anchor={groupMenu}
+        onClose={() => setGroupMenu(null)}
+        onRename={(g) => {
+          setGroupMenu(null);
+          setPrompt({ mode: 'rename', group: g });
+        }}
+        onDelete={(g) => {
+          setGroupMenu(null);
+          setDeleteGroupTarget(g);
+        }}
+      />
 
       <Sheet
         open={deleteGroupTarget !== null}

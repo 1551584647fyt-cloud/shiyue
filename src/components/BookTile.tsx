@@ -45,7 +45,7 @@ export default function BookTile({
           title={book.title}
           author={book.author}
           hue={book.hue}
-          width={90}
+          width={106}
           synced={synced}
           className="w-full"
           style={{ width: '100%', height: 'auto', aspectRatio: '3 / 4' }}

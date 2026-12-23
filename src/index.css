@@ -274,75 +274,159 @@
   }
 }
 
-/* 仿真翻页：旧页像一张纸沿书脊翻走，背后是已经铺好的新页，不叠字 */
+/* 仿真翻页：像纸张从书脊处掀起、带着一点透视和阴影向左/右滑走，全程不叠字 */
 .page-flip {
   position: absolute;
   inset: 0;
-  z-index: 2;
-  transform-style: preserve-3d;
-  -webkit-transform-style: preserve-3d;
-  will-change: transform;
+  z-index: 3;
   pointer-events: none;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translateZ(0);
 }
 .page-flip-next {
   transform-origin: left center;
-  animation: page-flip-next 380ms cubic-bezier(0.36, 0.08, 0.24, 1) both;
+  animation: page-flip-next 460ms cubic-bezier(0.3, 0.04, 0.22, 1) both;
 }
 .page-flip-prev {
   transform-origin: right center;
-  animation: page-flip-prev 380ms cubic-bezier(0.36, 0.08, 0.24, 1) both;
+  animation: page-flip-prev 460ms cubic-bezier(0.3, 0.04, 0.22, 1) both;
 }
-.page-flip-face,
-.page-flip-back {
+.page-flip-face {
   position: absolute;
   inset: 0;
   overflow: hidden;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-.page-flip-face {
-  box-shadow: 14px 0 26px -14px rgb(20 18 14 / 35%);
+.page-flip-next .page-flip-face {
+  box-shadow: 16px 4px 28px -12px rgb(20 18 14 / 34%);
 }
-.page-flip-back {
-  transform: rotateY(180deg);
-  background-image: linear-gradient(
+.page-flip-prev .page-flip-face {
+  box-shadow: -16px 4px 28px -12px rgb(20 18 14 / 34%);
+}
+.page-flip-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation: flip-shade 460ms linear both;
+}
+.page-flip-next .page-flip-shade {
+  background: linear-gradient(
     to left,
-    rgb(0 0 0 / 16%),
-    rgb(0 0 0 / 2%) 48%,
-    rgb(255 255 255 / 4%)
+    rgb(0 0 0 / 0%) 38%,
+    rgb(0 0 0 / 9%) 70%,
+    rgb(0 0 0 / 24%) 100%
   );
-  box-shadow: inset 22px 0 30px -24px rgb(0 0 0 / 50%);
+}
+.page-flip-prev .page-flip-shade {
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0%) 38%,
+    rgb(0 0 0 / 9%) 70%,
+    rgb(0 0 0 / 24%) 100%
+  );
+}
+@keyframes flip-shade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.9;
+  }
 }
 @keyframes page-flip-next {
-  0% {
-    transform: rotateY(0deg);
+  from {
+    transform: translate3d(0, 0, 0) rotateY(0deg) skewY(0deg);
   }
-  100% {
-    transform: rotateY(-180deg);
+  to {
+    transform: translate3d(-112%, 0, 0) rotateY(-58deg) skewY(-2deg);
   }
 }
 @keyframes page-flip-prev {
-  0% {
-    transform: rotateY(0deg);
+  from {
+    transform: translate3d(0, 0, 0) rotateY(0deg) skewY(0deg);
   }
-  100% {
-    transform: rotateY(180deg);
+  to {
+    transform: translate3d(112%, 0, 0) rotateY(58deg) skewY(2deg);
+  }
+}
+/* 新页上由翻起的纸页投下的柔和阴影：随旧页离开淡出 */
+.page-turn-cast {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+.page-turn-cast-next {
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 16%),
+    rgb(0 0 0 / 4%) 30%,
+    transparent 64%
+  );
+  animation: page-cast-next 460ms cubic-bezier(0.3, 0.04, 0.22, 1) both;
+}
+.page-turn-cast-prev {
+  background: linear-gradient(
+    to left,
+    rgb(0 0 0 / 16%),
+    rgb(0 0 0 / 4%) 30%,
+    transparent 64%
+  );
+  animation: page-cast-prev 460ms cubic-bezier(0.3, 0.04, 0.22, 1) both;
+}
+@keyframes page-cast-next {
+  from {
+    opacity: 0.95;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-22%, 0, 0);
+  }
+}
+@keyframes page-cast-prev {
+  from {
+    opacity: 0.95;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(22%, 0, 0);
   }
 }
 
-/* 输入弹层：贴上半屏落下，键盘弹起来也挡不住 */
-@keyframes prompt-drop {
-  from {
-    opacity: 0;
-    transform: translateY(-14px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+/* 输入弹层：从上方轻轻落下来，关闭时也先淡出再收起，不突然消失 */
+.prompt-backdrop {
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  will-change: opacity;
 }
-.prompt-top {
-  animation: prompt-drop 0.22s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+.prompt-backdrop.is-open {
+  opacity: 1;
+}
+.prompt-card {
+  opacity: 0;
+  transform: translate3d(0, -18px, 0) scale(0.965);
+  transform-origin: 50% 0%;
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.26s ease;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+.prompt-card.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+.prompt-card:not(.is-open) {
+  transition:
+    transform 0.2s cubic-bezier(0.4, 0, 1, 1),
+    opacity 0.18s ease;
 }
 
 /* 长按菜单：像 iPad 那种白底圆角浮层，从按压位置轻轻弹出 */

@@ -13,6 +13,17 @@ import { consumeIncomingFile, onIncomingFile } from '@/lib/incoming';
 import { handleBack } from '@/lib/back';
 import { useBookImport } from '@/lib/import';
 import { useLibrary } from '@/lib/store';
+import { applyStatusBar } from '@/lib/systemUi';
+
+/** 非阅读页把状态栏恢复成应用默认的浅色底 */
+function StatusBarSync() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (pathname.startsWith('/read/')) return;
+    void applyStatusBar('#f6f7f9', true);
+  }, [pathname]);
+  return null;
+}
 
 /** 安卓物理返回键：先回上一页，已经在首页才退出 */
 function BackHandler() {
@@ -139,6 +150,7 @@ export default function App() {
     <>
       <BackHandler />
       <IncomingFileHandler />
+      <StatusBarSync />
       <Routes>
         <Route path="/" element={<ShelfPage />} />
         <Route path="/groups" element={<GroupsPage />} />

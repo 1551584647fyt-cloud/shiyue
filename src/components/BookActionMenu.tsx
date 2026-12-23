@@ -57,17 +57,17 @@ export default function BookActionMenu({
       >
         <MenuItem
           icon={<FolderInput size={18} strokeWidth={1.8} />}
-          label="给书籍分类"
+          label="添加类别"
           onClick={() => run(onCategory)}
         />
         <MenuItem
           icon={<PencilLine size={18} strokeWidth={1.8} />}
-          label="改名"
+          label="重命名"
           onClick={() => run(onRename)}
         />
         <MenuItem
           icon={<UserPen size={18} strokeWidth={1.8} />}
-          label="添加作者信息"
+          label="添加作者"
           onClick={() => run(onAuthor)}
         />
         <div className="mx-4 h-px bg-black/[0.07]" />

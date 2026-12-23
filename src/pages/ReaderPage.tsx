@@ -1,9 +1,11 @@
 import { ChevronLeft, List, Moon, SlidersHorizontal, Sun } from 'lucide-react';
+import type { PluginListenerHandle } from '@capacitor/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Sheet from '@/components/Sheet';
 import { chapterStarts, pageAtOffset, paginate, type Page, type Slice } from '@/lib/paginate';
 import { useLibrary } from '@/lib/store';
+import { applyStatusBar, onVolumeKey, setVolumePaging } from '@/lib/systemUi';
 import type { Book, ReaderSettings } from '@/lib/types';
 
 const FONTS: Record<ReaderSettings['font'], string> = {
@@ -48,8 +50,8 @@ const PAGE_TURN_OPTIONS: [ReaderSettings['pageTurn'], string][] = [
 
 /** 翻页动画时长：滑动比原来轻快一点 */
 const PAGE_TURN_MS = 150;
-/** 仿真翻页像纸页翻过去，稍微慢一点更自然 */
-const SIM_TURN_MS = 380;
+/** 仿真翻页像纸页从书脊掀起、带透视滑走，慢一点更自然 */
+const SIM_TURN_MS = 460;
 
 type TurnAnim = {
   dir: 1 | -1;
@@ -102,6 +104,9 @@ export default function ReaderPage() {
   const gesture = useRef({ x: 0, y: 0, t: 0 });
   const loadedRef = useRef(false);
   const progressRef = useRef(progress);
+  const goNextRef = useRef<() => void>(() => {});
+  const goPrevRef = useRef<() => void>(() => {});
+  const volumeReadyRef = useRef(false);
 
   progressRef.current = progress;
   const theme = THEMES[settings.theme];
@@ -217,6 +222,7 @@ export default function ReaderPage() {
     let idx = 0;
     let doneChars = 0;
     let donePages = 0;
+    let lastPublish = 0;
     const allChars = book.chapterList.reduce((n, c) => n + c.text.length, 0) || 1;
     const step = () => {
       if (cancelled) return;
@@ -230,15 +236,20 @@ export default function ReaderPage() {
         idx += 1;
       }
       if (cancelled) return;
-      const est = Math.round((donePages / Math.max(1, doneChars)) * allChars);
-      setCounts({
-        key: countKey,
-        counts: arr.slice(),
-        cursor: idx,
-        done: idx >= total,
-        est,
-      });
-      if (idx < total) window.setTimeout(step, 0);
+      const now = performance.now();
+      /* 大书后台算总页数时别每 10ms 就重渲染一次，隔一小段时间发布一次，翻页动画更稳 */
+      if (idx >= total || now - lastPublish > 140) {
+        lastPublish = now;
+        const est = Math.round((donePages / Math.max(1, doneChars)) * allChars);
+        setCounts({
+          key: countKey,
+          counts: arr.slice(),
+          cursor: idx,
+          done: idx >= total,
+          est,
+        });
+      }
+      if (idx < total) window.setTimeout(step, idx < 24 ? 4 : 16);
     };
     step();
     return () => {
@@ -304,10 +315,11 @@ export default function ReaderPage() {
         key: ++animSeq.current,
       });
       if (animTimer.current) window.clearTimeout(animTimer.current);
+      /* 正常由 animationend 收尾；这里只做兜底，留足余量避免动画还没播完就被拆掉 */
       animTimer.current = window.setTimeout(() => {
         animTimer.current = null;
         setAnim(null);
-      }, SIM_TURN_MS + 30);
+      }, SIM_TURN_MS + 240);
       return;
     }
     /* 新页从侧边滑入 / 淡入，旧页不留在下面，避免两层文字叠在一起 */
@@ -349,6 +361,39 @@ export default function ReaderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book, page, chapter, pagesOf, showToast, settings.pageTurn]);
 
+  goNextRef.current = goNext;
+  goPrevRef.current = goPrev;
+
+  /* 音量键翻页只在全屏阅读时生效：工具栏/目录/设置弹层出来时交还给系统调音量 */
+  const volumeReady = Boolean(book) && !ui && sheet === null;
+  volumeReadyRef.current = volumeReady;
+
+  useEffect(() => {
+    void setVolumePaging(volumeReady);
+  }, [volumeReady]);
+
+  useEffect(() => {
+    let disposed = false;
+    let handle: PluginListenerHandle | null = null;
+    void onVolumeKey((event) => {
+      if (disposed || !volumeReadyRef.current) return;
+      if (event.direction === 'down') goNextRef.current();
+      else goPrevRef.current();
+    }).then((h) => {
+      if (disposed) void h?.remove();
+      else handle = h;
+    });
+    return () => {
+      disposed = true;
+      void handle?.remove();
+    };
+  }, []);
+
+  /* 状态栏背景和当前阅读背景保持同色，浅色底配深色图标、夜间配浅色图标 */
+  useEffect(() => {
+    void applyStatusBar(theme.bg, !night);
+  }, [theme.bg, night]);
+
   /* 选中的内置字体要等文件加载完再排版，否则量出来的是回退字体的宽度 */
   useEffect(() => {
     const family = FONT_FAMILY_NAMES[settings.font];
@@ -383,6 +428,8 @@ export default function ReaderPage() {
 
   useEffect(() => () => {
     if (animTimer.current) window.clearTimeout(animTimer.current);
+    void setVolumePaging(false);
+    void applyStatusBar('#f6f7f9', true);
   }, []);
 
   const jumpTo = (idx: number) => {
@@ -491,23 +538,11 @@ export default function ReaderPage() {
         <div
           ref={areaRef}
           className="relative h-full w-full"
-          style={{ perspective: simTurn ? '1600px' : undefined }}
+          style={{
+            perspective: simTurn ? '1500px' : undefined,
+            perspectiveOrigin: '50% 50%',
+          }}
         >
-          {simTurn ? (
-            <div
-              key={`flip-${simTurn.key}`}
-              className={`page-flip ${simTurn.dir > 0 ? 'page-flip-next' : 'page-flip-prev'}`}
-            >
-              <div
-                className="reader-page page-flip-face"
-                style={{ backgroundColor: theme.bg }}
-              >
-                {renderSlices(simTurn.oldSlices ?? [])}
-                <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_left,rgba(0,0,0,0.2),rgba(0,0,0,0.04)_42%,transparent_68%)]" />
-              </div>
-              <div className="page-flip-back" style={{ backgroundColor: theme.bg }} />
-            </div>
-          ) : null}
           <div
             key={`${chapter}-${page}`}
             className="reader-page absolute inset-0 z-[1]"
@@ -523,6 +558,41 @@ export default function ReaderPage() {
           >
             {current ? renderSlices(current.slices) : null}
           </div>
+          {simTurn ? (
+            <div
+              key={`cast-${simTurn.key}`}
+              className={`page-turn-cast ${
+                simTurn.dir > 0 ? 'page-turn-cast-next' : 'page-turn-cast-prev'
+              }`}
+              aria-hidden
+            />
+          ) : null}
+          {simTurn ? (
+            <div
+              key={`flip-${simTurn.key}`}
+              className={`page-flip ${
+                simTurn.dir > 0 ? 'page-flip-next' : 'page-flip-prev'
+              }`}
+              onAnimationEnd={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (animTimer.current) {
+                  window.clearTimeout(animTimer.current);
+                  animTimer.current = null;
+                }
+                setAnim((cur) =>
+                  cur && cur.mode === 'sim' && cur.key === simTurn.key ? null : cur,
+                );
+              }}
+            >
+              <div
+                className="reader-page page-flip-face"
+                style={{ backgroundColor: theme.bg }}
+              >
+                {renderSlices(simTurn.oldSlices ?? [])}
+                <div className="page-flip-shade" aria-hidden />
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 

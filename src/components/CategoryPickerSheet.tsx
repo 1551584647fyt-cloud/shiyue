@@ -23,7 +23,7 @@ export default function CategoryPickerSheet({
   const current = book?.groupId ?? null;
 
   return (
-    <Sheet open={open} onClose={onClose} title="给书籍分类" maxHeight="64vh">
+    <Sheet open={open} onClose={onClose} title="添加类别" maxHeight="64vh">
       <div className="px-5 pb-5">
         <div className="truncate text-[12px] text-muted">《{book?.title ?? ''}》</div>
         <div className="mt-3 overflow-hidden rounded-2xl bg-paper/80">
