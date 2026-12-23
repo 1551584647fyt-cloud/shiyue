@@ -1,0 +1,715 @@
+import { ChevronLeft, List, Moon, Sun, Type } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import Sheet from '@/components/Sheet';
+import { chapterStarts, pageAtOffset, paginate, type Page, type Slice } from '@/lib/paginate';
+import { formatDuration, todayKey, useLibrary } from '@/lib/store';
+import type { Book } from '@/lib/types';
+
+const FONTS: Record<string, string> = {
+  serif: 'var(--font-serif)',
+  sans: 'var(--font-sans)',
+  kai: 'var(--font-kai)',
+};
+
+const THEMES = {
+  paper: { bg: '#f6efdf', text: '#2f2a22', sub: '#9a907d', line: 'rgba(47,42,34,0.12)' },
+  white: { bg: '#ffffff', text: '#1b1e23', sub: '#9aa0a8', line: 'rgba(27,30,35,0.1)' },
+  green: { bg: '#e7efe3', text: '#26302a', sub: '#7d8a7c', line: 'rgba(38,48,42,0.12)' },
+  night: { bg: '#17181b', text: '#8d9298', sub: '#5b6067', line: 'rgba(255,255,255,0.08)' },
+} as const;
+
+const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
+
+export default function ReaderPage() {
+  const { id = '' } = useParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { getBook, progress, saveProgress, settings, updateSettings, addReadingTime, showToast, daily } =
+    useLibrary();
+
+  const [book, setBook] = useState<Book | null>(null);
+  const [chapter, setChapter] = useState(0);
+  const [page, setPage] = useState(0);
+  const [ui, setUi] = useState(false);
+  const [sheet, setSheet] = useState<'toc' | 'settings' | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [anim, setAnim] = useState<{ slices: Slice[]; title: string; dir: 1 | -1; key: number } | null>(
+    null,
+  );
+
+  const pendingOffset = useRef<number | null>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const animKey = useRef(0);
+  const animTimer = useRef<number | null>(null);
+  const gesture = useRef({ x: 0, y: 0, t: 0 });
+  const loadedRef = useRef(false);
+  const progressRef = useRef(progress);
+
+  progressRef.current = progress;
+  const theme = THEMES[settings.theme];
+  const night = settings.theme === 'night';
+
+  /* ── 打开：接着上次的位置 ────────── */
+  useEffect(() => {
+    if (loadedRef.current) return;
+    loadedRef.current = true;
+    void getBook(id).then((b) => {
+      if (!b) return;
+      setBook(b);
+      const c = Number(params.get('c'));
+      const saved = progressRef.current[id];
+      if (Number.isFinite(c) && params.get('c') !== null) {
+        setChapter(clamp(c, 0, b.chapterList.length - 1));
+        setPage(0);
+      } else if (saved) {
+        setChapter(clamp(saved.chapter, 0, b.chapterList.length - 1));
+        setPage(0);
+        pendingOffset.current = saved.offset;
+      }
+    });
+  }, [getBook, id, params]);
+
+  /* ── 量一下能放字的区域 ─────────── */
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const sync = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [book]);
+
+  const style = useMemo(
+    () => ({
+      width: size.w,
+      height: size.h,
+      fontSize: settings.fontSize,
+      lineHeight: settings.lineHeight,
+      fontFamily: FONTS[settings.font],
+      gap: Math.round(settings.fontSize * 0.62),
+    }),
+    [size, settings.fontSize, settings.lineHeight, settings.font],
+  );
+
+  const pagesOf = useCallback(
+    (idx: number): Page[] => {
+      const text = book?.chapterList[idx]?.text ?? '';
+      return paginate(text, style);
+    },
+    [book, style],
+  );
+
+  const pages = useMemo<Page[]>(() => {
+    if (!book || size.w < 80 || size.h < 80) return [];
+    return paginate(book.chapterList[chapter]?.text ?? '', style);
+  }, [book, chapter, size, style]);
+
+  /* 记住当前页在章内的位置：换字号、转屏之后还停在同一句话 */
+  const styleKey = `${settings.fontSize}|${settings.lineHeight}|${settings.font}`;
+  const styleKeyRef = useRef(styleKey);
+  const pageStartRef = useRef(0);
+  useEffect(() => {
+    pageStartRef.current = pages[page]?.start ?? 0;
+  }, [pages, page]);
+
+  /* 刚进来要跳到上次那一页、跳章时落在首页、改排版后按原来的字位置找回 */
+  useEffect(() => {
+    if (!pages.length) return;
+    if (pendingOffset.current !== null) {
+      setPage(pageAtOffset(pages, pendingOffset.current));
+      pendingOffset.current = null;
+      return;
+    }
+    if (styleKeyRef.current !== styleKey) {
+      styleKeyRef.current = styleKey;
+      setPage(pageAtOffset(pages, pageStartRef.current));
+      return;
+    }
+    setPage((p) => clamp(p, 0, pages.length - 1));
+  }, [pages, styleKey]);
+
+  const starts = useMemo(
+    () => chapterStarts(book?.chapterList.map((c) => c.text) ?? []),
+    [book],
+  );
+  const totalChars = useMemo(
+    () => (book ? book.chapterList.reduce((n, c) => n + c.text.length + 1, 0) : 0),
+    [book],
+  );
+  const percent = useMemo(() => {
+    if (!book || !pages.length || !totalChars) return 0;
+    const abs = (starts[chapter] ?? 0) + (pages[page]?.start ?? 0);
+    return clamp(abs / totalChars, 0, 1);
+  }, [book, pages, page, chapter, starts, totalChars]);
+
+  /* ── 存进度 ─────────────────────── */
+  useEffect(() => {
+    if (!book || !pages.length) return;
+    saveProgress(book.id, {
+      chapter,
+      offset: pages[page]?.start ?? 0,
+      percent,
+      seconds: progressRef.current[book.id]?.seconds ?? 0,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book?.id, chapter, page, percent]);
+
+  /* ── 记阅读时长：在页面上每 15 秒记一次 ─── */
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') addReadingTime(15);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [addReadingTime]);
+
+  const playAnim = (dir: 1 | -1) => {
+    if (!pages.length) return;
+    setAnim({
+      slices: pages[page]?.slices ?? [],
+      title: book?.chapterList[chapter]?.title ?? '',
+      dir,
+      key: ++animKey.current,
+    });
+    if (animTimer.current) window.clearTimeout(animTimer.current);
+    animTimer.current = window.setTimeout(() => setAnim(null), 300);
+  };
+
+  const goNext = useCallback(() => {
+    if (!book) return;
+    if (page < pages.length - 1) {
+      playAnim(1);
+      setPage(page + 1);
+    } else if (chapter < book.chapterList.length - 1) {
+      playAnim(1);
+      setChapter(chapter + 1);
+      setPage(0);
+    } else {
+      showToast('已经是最后一页了');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book, page, pages, chapter, showToast]);
+
+  const goPrev = useCallback(() => {
+    if (!book) return;
+    if (page > 0) {
+      playAnim(-1);
+      setPage(page - 1);
+    } else if (chapter > 0) {
+      playAnim(-1);
+      setChapter(chapter - 1);
+      setPage(Math.max(0, pagesOf(chapter - 1).length - 1));
+    } else {
+      showToast('已经是第一页了');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book, page, chapter, pagesOf, showToast]);
+
+  /* 键盘：电脑上也能翻 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') goNext();
+      else if (e.key === 'ArrowLeft') goPrev();
+      else if (e.key === 'Escape') {
+        if (sheet) setSheet(null);
+        else setUi(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [goNext, goPrev, sheet]);
+
+  useEffect(() => () => {
+    if (animTimer.current) window.clearTimeout(animTimer.current);
+  }, []);
+
+  const jumpTo = (idx: number) => {
+    if (!book) return;
+    setAnim(null);
+    setChapter(clamp(idx, 0, book.chapterList.length - 1));
+    setPage(0);
+    setSheet(null);
+    setUi(false);
+  };
+
+  const seek = (pct: number) => {
+    if (!book || !totalChars) return;
+    const targetChar = pct * totalChars;
+    let c = 0;
+    while (c < starts.length - 1 && (starts[c + 1] ?? Infinity) <= targetChar) c++;
+    const local = (targetChar - (starts[c] ?? 0)) / Math.max(1, book.chapterList[c].text.length);
+    const pgs = c === chapter ? pages : pagesOf(c);
+    setAnim(null);
+    setChapter(c);
+    setPage(clamp(Math.round(clamp(local, 0, 1) * (pgs.length - 1)), 0, Math.max(0, pgs.length - 1)));
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const dx = e.clientX - gesture.current.x;
+    const dy = e.clientY - gesture.current.y;
+    const rect = e.currentTarget.getBoundingClientRect();
+
+    if (ui) {
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+        setUi(false);
+        return;
+      }
+      setUi(false);
+      return;
+    }
+
+    if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      if (dx < 0) goNext();
+      else goPrev();
+      return;
+    }
+    if (Math.abs(dx) < 14 && Math.abs(dy) < 14) {
+      const rel = (e.clientX - rect.left) / rect.width;
+      if (rel < 0.32) goPrev();
+      else if (rel > 0.68) goNext();
+      else setUi(true);
+    }
+  };
+
+  if (!book) {
+    return (
+      <div className="fixed inset-0 flex items-center justify-center bg-paper text-[13px] text-muted">
+        正在打开…
+      </div>
+    );
+  }
+
+  const current = pages[page];
+
+  const renderSlices = (slices: Slice[]) =>
+    slices.map((s, i) => (
+      <p
+        key={i}
+        style={{
+          textIndent: s.indent ? '2em' : 0,
+          margin: `0 0 ${style.gap}px`,
+          fontSize: settings.fontSize,
+          lineHeight: settings.lineHeight,
+          fontFamily: FONTS[settings.font],
+        }}
+      >
+        {s.t}
+      </p>
+    ));
+
+  return (
+    <div
+      className="fixed inset-0 flex flex-col select-none"
+      style={{ background: theme.bg, color: theme.text }}
+    >
+      {/* 正文区：左右留白按屏宽算，字大时看着不那么挤 */}
+      <div
+        className="flex-1 overflow-hidden transition-opacity duration-200"
+        style={{
+          paddingLeft: 'max(22px, 6vw)',
+          paddingRight: 'max(22px, 6vw)',
+          paddingTop: 'calc(env(safe-area-inset-top) + 30px)',
+          paddingBottom: 44,
+          opacity: ui ? 0.28 : 1,
+        }}
+        onPointerDown={(e) => {
+          gesture.current = { x: e.clientX, y: e.clientY, t: Date.now() };
+        }}
+        onPointerUp={onPointerUp}
+      >
+        {/* ref 放在没有内边距的这一层：拿到的才是真正能排字的宽高 */}
+        <div ref={areaRef} className="relative h-full w-full">
+          {anim ? (
+            <div
+              key={`out-${anim.key}`}
+              className="absolute inset-0"
+              style={{
+                animation: `page-out-${anim.dir > 0 ? 'next' : 'prev'} 260ms cubic-bezier(0.32,0.72,0,1) forwards`,
+              }}
+            >
+              {renderSlices(anim.slices)}
+            </div>
+          ) : null}
+          <div
+            key={`${chapter}-${page}`}
+            className="reader-page absolute inset-0"
+            style={{
+              animation: anim
+                ? `page-in-${anim.dir > 0 ? 'next' : 'prev'} 260ms cubic-bezier(0.32,0.72,0,1) both`
+                : undefined,
+            }}
+          >
+            {current ? renderSlices(current.slices) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* 页脚：章节 · 百分比 · 时间 */}
+      <div
+        className="pointer-events-none flex items-center justify-between px-[max(22px,6vw)] pb-[max(env(safe-area-inset-bottom),10px)] text-[10.5px]"
+        style={{ color: theme.sub }}
+      >
+        <span className="max-w-[52%] truncate">{book.chapterList[chapter]?.title}</span>
+        <span className="tabular-nums">
+          {Math.round(percent * 100)}% · {new Date().getHours().toString().padStart(2, '0')}:
+          {new Date().getMinutes().toString().padStart(2, '0')}
+        </span>
+      </div>
+
+      {/* 亮度压暗 */}
+      {settings.dim > 0 ? (
+        <div
+          className="pointer-events-none fixed inset-0 z-20"
+          style={{ background: '#000', opacity: settings.dim * 0.6 }}
+        />
+      ) : null}
+
+      {/* 顶栏 */}
+      <div
+        className="absolute inset-x-0 top-0 z-30 transition-all duration-200"
+        style={{
+          background: night ? 'rgba(23,24,27,0.96)' : `${theme.bg}f5`,
+          backdropFilter: 'blur(14px)',
+          WebkitBackdropFilter: 'blur(14px)',
+          borderBottom: `1px solid ${theme.line}`,
+          transform: ui ? 'translateY(0)' : 'translateY(-104%)',
+          opacity: ui ? 1 : 0,
+        }}
+      >
+        <div className="safe-top flex items-center gap-1 px-3 pb-2">
+          <button
+            onClick={() => navigate(-1)}
+            className="tap-scale rounded-full p-2"
+            aria-label="返回"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <div className="min-w-0 flex-1 text-center">
+            <div className="truncate text-[13px] font-medium">{book.title}</div>
+            <div className="truncate text-[10px]" style={{ color: theme.sub }}>
+              {book.chapterList[chapter]?.title}
+            </div>
+          </div>
+          <button
+            onClick={() => setSheet('settings')}
+            className="tap-scale rounded-full p-2 text-[13px] font-medium"
+            aria-label="字体设置"
+          >
+            Aa
+          </button>
+        </div>
+      </div>
+
+      {/* 底栏 */}
+      <div
+        className="absolute inset-x-0 bottom-0 z-30 transition-all duration-200"
+        style={{
+          background: night ? 'rgba(23,24,27,0.97)' : `${theme.bg}f7`,
+          backdropFilter: 'blur(14px)',
+          WebkitBackdropFilter: 'blur(14px)',
+          borderTop: `1px solid ${theme.line}`,
+          transform: ui ? 'translateY(0)' : 'translateY(110%)',
+          opacity: ui ? 1 : 0,
+        }}
+      >
+        <div className="px-4 pt-3">
+          <input
+            type="range"
+            min={0}
+            max={1000}
+            value={Math.round(percent * 1000)}
+            onChange={(e) => seek(Number(e.target.value) / 1000)}
+            className="h-1 w-full appearance-none rounded-full"
+            style={{
+              background: `linear-gradient(90deg, ${night ? '#7f8890' : '#2b5ce6'} ${
+                percent * 100
+              }%, ${theme.line} ${percent * 100}%)`,
+              accentColor: night ? '#7f8890' : '#2b5ce6',
+            }}
+          />
+          <div className="mt-1.5 flex justify-between text-[10px]" style={{ color: theme.sub }}>
+            <span>
+              第 {chapter + 1} / {book.chapterList.length} 章
+            </span>
+            <span className="tabular-nums">
+              {page + 1} / {pages.length || 1} 页 · {Math.round(percent * 100)}%
+            </span>
+          </div>
+        </div>
+        <div className="safe-bottom flex items-stretch justify-around px-2 pt-1.5">
+          <ToolButton
+            label="目录"
+            onClick={() => setSheet('toc')}
+            icon={<List size={19} strokeWidth={1.9} />}
+          />
+          <ToolButton
+            label="字体"
+            onClick={() => setSheet('settings')}
+            icon={<Type size={19} strokeWidth={1.9} />}
+          />
+          <ToolButton
+            label={night ? '日间' : '夜间'}
+            onClick={() => updateSettings({ theme: night ? 'paper' : 'night' })}
+            icon={night ? <Sun size={19} strokeWidth={1.9} /> : <Moon size={19} strokeWidth={1.9} />}
+          />
+        </div>
+      </div>
+
+      {/* 目录 */}
+      <Sheet open={sheet === 'toc'} onClose={() => setSheet(null)} title="目录" dark={night} maxHeight="72vh">
+        <div>
+          {book.chapterList.map((c, i) => (
+            <button
+              key={i}
+              onClick={() => jumpTo(i)}
+              className="flex w-full items-center gap-3 px-5 py-3 text-left"
+              style={{
+                borderBottom: `1px solid ${night ? 'rgba(255,255,255,0.06)' : '#f1f2f4'}`,
+                color: i === chapter ? (night ? '#d8dce0' : '#2b5ce6') : undefined,
+              }}
+            >
+              <span className="w-8 shrink-0 text-[11px] tabular-nums" style={{ color: theme.sub }}>
+                {String(i + 1).padStart(2, '0')}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px]">{c.title}</span>
+              {i === chapter ? <span className="text-[10px]" style={{ color: theme.sub }}>在读</span> : null}
+            </button>
+          ))}
+        </div>
+      </Sheet>
+
+      {/* 字体 / 背景 */}
+      <Sheet
+        open={sheet === 'settings'}
+        onClose={() => setSheet(null)}
+        title="阅读设置"
+        dark={night}
+        maxHeight="80vh"
+      >
+        <div className="px-5 pb-6">
+          <Section label="字号" sub={`${settings.fontSize}px`}>
+            <div className="flex items-center gap-3">
+              <StepBtn
+                night={night}
+                onClick={() => updateSettings({ fontSize: clamp(settings.fontSize - 1, 14, 30) })}
+              >
+                A-
+              </StepBtn>
+              <div className="flex flex-1 items-center gap-1">
+                {[15, 17, 19, 21, 23, 26].map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => updateSettings({ fontSize: s })}
+                    className="h-8 flex-1 rounded-md text-[11px]"
+                    style={{
+                      background:
+                        settings.fontSize === s
+                          ? night
+                            ? 'rgba(255,255,255,0.14)'
+                            : '#eef1fb'
+                          : 'transparent',
+                      color: settings.fontSize === s ? (night ? '#e6e8ea' : '#2b5ce6') : theme.sub,
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <StepBtn
+                night={night}
+                onClick={() => updateSettings({ fontSize: clamp(settings.fontSize + 1, 14, 30) })}
+              >
+                A+
+              </StepBtn>
+            </div>
+          </Section>
+
+          <Section label="行距">
+            <div className="flex gap-2">
+              {[
+                { v: 1.55, t: '紧凑' },
+                { v: 1.75, t: '适中' },
+                { v: 2.0, t: '宽松' },
+              ].map((o) => (
+                <Pill
+                  key={o.v}
+                  night={night}
+                  active={Math.abs(settings.lineHeight - o.v) < 0.01}
+                  onClick={() => updateSettings({ lineHeight: o.v })}
+                >
+                  {o.t}
+                </Pill>
+              ))}
+            </div>
+          </Section>
+
+          <Section label="背景">
+            <div className="flex gap-3">
+              {(
+                [
+                  ['paper', '#f6efdf'],
+                  ['white', '#ffffff'],
+                  ['green', '#e7efe3'],
+                  ['night', '#17181b'],
+                ] as const
+              ).map(([key, color]) => (
+                <button
+                  key={key}
+                  onClick={() => updateSettings({ theme: key })}
+                  className="h-9 w-9 rounded-full"
+                  style={{
+                    background: color,
+                    boxShadow:
+                      settings.theme === key
+                        ? '0 0 0 2px var(--color-accent)'
+                        : 'inset 0 0 0 1px rgba(0,0,0,0.12)',
+                  }}
+                  aria-label={key}
+                />
+              ))}
+            </div>
+          </Section>
+
+          <Section label="字体">
+            <div className="flex gap-2">
+              {(
+                [
+                  ['serif', '宋体'],
+                  ['sans', '黑体'],
+                  ['kai', '楷体'],
+                ] as const
+              ).map(([key, label]) => (
+                <Pill
+                  key={key}
+                  night={night}
+                  active={settings.font === key}
+                  onClick={() => updateSettings({ font: key })}
+                >
+                  <span style={{ fontFamily: FONTS[key] }}>{label}</span>
+                </Pill>
+              ))}
+            </div>
+          </Section>
+
+          <Section
+            label="亮度"
+            sub={settings.dim === 0 ? '最亮' : `${Math.round((1 - settings.dim * 0.6) * 100)}%`}
+          >
+            <input
+              type="range"
+              min={0}
+              max={90}
+              value={Math.round(settings.dim * 100)}
+              onChange={(e) => updateSettings({ dim: Number(e.target.value) / 100 })}
+              className="h-1 w-full appearance-none rounded-full"
+              style={{
+                background: `linear-gradient(90deg, ${night ? '#7f8890' : '#2b5ce6'} ${
+                  settings.dim * 100
+                }%, ${theme.line} ${settings.dim * 100}%)`,
+              }}
+            />
+          </Section>
+
+          <div
+            className="mt-6 rounded-xl px-3.5 py-3 text-[10.5px] leading-relaxed"
+            style={{ background: night ? 'rgba(255,255,255,0.05)' : '#f7f8fa', color: theme.sub }}
+          >
+            今天已读 {formatDuration(daily[todayKey()] ?? 0)} · 设置只影响阅读器，退出再打开还记得。
+          </div>
+        </div>
+      </Sheet>
+    </div>
+  );
+}
+
+function Section({
+  label,
+  sub,
+  children,
+}: {
+  label: string;
+  sub?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="pt-5">
+      <div className="mb-2.5 flex items-baseline justify-between">
+        <span className="text-[12px] font-medium opacity-80">{label}</span>
+        {sub ? <span className="text-[10.5px] opacity-50">{sub}</span> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Pill({
+  active,
+  night,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  night: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex-1 rounded-lg py-2 text-[12px]"
+      style={{
+        background: active
+          ? night
+            ? 'rgba(255,255,255,0.14)'
+            : '#eef1fb'
+          : night
+            ? 'rgba(255,255,255,0.05)'
+            : '#f7f8fa',
+        color: active ? (night ? '#e6e8ea' : '#2b5ce6') : undefined,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function StepBtn({
+  children,
+  onClick,
+  night,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  night: boolean;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="h-8 w-10 shrink-0 rounded-lg text-[12px] font-medium"
+      style={{ background: night ? 'rgba(255,255,255,0.08)' : '#f2f3f6' }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ToolButton({
+  icon,
+  label,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="tap-scale flex flex-1 flex-col items-center gap-1 py-1.5 text-[10.5px] opacity-85"
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
