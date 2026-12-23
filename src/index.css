@@ -9,13 +9,13 @@
   font-display: swap;
 }
 @font-face {
-  font-family: 'Read Kai';
-  src: url('./assets/fonts/read-kai.woff2') format('woff2');
+  font-family: 'Read Xiaolai';
+  src: url('./assets/fonts/read-xiaolai.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: swap;
 }
-/* 五款新增阅读字体：霞鹜文楷 / 朱雀仿宋 / 汇文明朝体 / 霞鹜新致宋 / 霞鹜新晰黑 */
+/* 新增阅读字体：霞鹜文楷 / 朱雀仿宋 / 鸿蒙黑体 / 霞鹜新致宋 / 霞鹜新晰黑 */
 @font-face {
   font-family: 'Read WenKai';
   src: url('./assets/fonts/read-wenkai.woff2') format('woff2');
@@ -31,8 +31,8 @@
   font-display: swap;
 }
 @font-face {
-  font-family: 'Read Mincho';
-  src: url('./assets/fonts/read-mincho.woff2') format('woff2');
+  font-family: 'Read Harmony';
+  src: url('./assets/fonts/read-harmony.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: swap;
@@ -240,28 +240,12 @@
     transform: translateX(0);
   }
 }
-@keyframes page-out-next {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-100%);
-  }
-}
 @keyframes page-in-prev {
   from {
     transform: translateX(-100%);
   }
   to {
     transform: translateX(0);
-  }
-}
-@keyframes page-out-prev {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(100%);
   }
 }
 

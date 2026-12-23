@@ -37,13 +37,8 @@ export type CloudConfig = {
   lastError?: string;
 };
 
-/* Read 专用 Supabase 项目的默认连接：打开 App 就自动连上云端。
-   anon key 是客户端公开 key，表按请求头里的同步码做 RLS，只有带同一个同步码才读得到数据。 */
-export const DEFAULT_CLOUD_CONFIG = {
-  url: 'https://fbobbegriesacuqdorek.supabase.co',
-  key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZib2JiZWdyaWVzYWN1cWRvcmVrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwMDU5ODAsImV4cCI6MjExMzU4MTk4MH0.Vuw0H-yhpxuSB6UBydSo-bRhJjXYgMuStDRp1rpacK4',
-  code: 'read-yuting-7q3m9x',
-} as const;
+/* 不内置任何云端连接和同步码：首次安装需要用户自己在「我的 → 云端同步」里填
+   Project URL、anon public key 和同步码；填写后保存在本机，之后自动同步。 */
 
 export type CloudRow = {
   kind: 'book' | 'progress' | 'deleted';
@@ -93,10 +88,8 @@ const emit = (name: string) => {
 
 export const loadCloudConfig = (): CloudConfig | null => {
   const raw = readJson<(CloudConfig & { disabled?: boolean }) | null>(CONFIG_KEY, null);
-  if (raw?.disabled) return null;
-  if (!raw || !raw.url || !raw.key || !raw.code) {
-    return { ...DEFAULT_CLOUD_CONFIG, lastSyncAt: 0 };
-  }
+  if (!raw || raw.disabled) return null;
+  if (!raw.url || !raw.key || !raw.code) return null;
   return {
     url: normalizeCloudUrl(raw.url),
     key: raw.key.trim(),
@@ -114,7 +107,7 @@ export const saveCloudConfig = (config: CloudConfig | null) => {
       code: config.code.trim().toLowerCase(),
     });
   } else {
-    /* 记一个「已主动断开」标记，不然 loadCloudConfig 会又回到默认云端 */
+    /* 记一个「已主动断开」标记，清掉本机配置，之后不再自动连云端 */
     writeJson(CONFIG_KEY, { disabled: true });
   }
   emit('read:cloud');

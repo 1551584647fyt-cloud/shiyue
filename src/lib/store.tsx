@@ -115,10 +115,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<Record<string, Progress>>(() =>
     read<Record<string, Progress>>(PROG_KEY, {}),
   );
-  const [settings, setSettings] = useState<ReaderSettings>(() => ({
-    ...DEFAULT_SETTINGS,
-    ...read<Partial<ReaderSettings>>(SET_KEY, {}),
-  }));
+  const [settings, setSettings] = useState<ReaderSettings>(() => {
+    const raw = read<Partial<Omit<ReaderSettings, 'font'>> & { font?: string }>(SET_KEY, {});
+    /* 1.3.0 换掉了楷体和汇文明朝：旧设置里存着这两款的自动回退到宋体 */
+    const legacyFont = raw.font === 'kai' || raw.font === 'mincho';
+    const font = (
+      legacyFont ? DEFAULT_SETTINGS.font : raw.font || DEFAULT_SETTINGS.font
+    ) as ReaderSettings['font'];
+    const next: ReaderSettings = {
+      ...DEFAULT_SETTINGS,
+      ...raw,
+      font,
+    };
+    if (legacyFont) write(SET_KEY, next);
+    return next;
+  });
   const [daily, setDaily] = useState<Record<string, number>>(() =>
     read<Record<string, number>>(DAILY_KEY, {}),
   );

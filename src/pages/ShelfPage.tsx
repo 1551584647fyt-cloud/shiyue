@@ -126,7 +126,7 @@ export default function ShelfPage() {
       <input
         ref={fileRef}
         type="file"
-        accept=".txt,.epub,text/plain,application/epub+zip"
+        accept=".txt,.epub,.md,.markdown,.html,.htm,.fb2,.docx,text/plain,text/markdown,text/html,application/epub+zip,application/x-fictionbook+xml,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -145,8 +145,8 @@ export default function ShelfPage() {
             {busy ? <Loader2 size={19} className="animate-spin" /> : <FileUp size={19} strokeWidth={1.9} />}
           </div>
           <div className="min-w-0">
-            <div className="text-[13.5px] font-medium">从手机导入小说</div>
-            <div className="mt-0.5 text-[11px] text-muted">支持 txt / epub，GBK 编码也能认</div>
+            <div className="text-[13.5px] font-medium">从本地导入</div>
+            <div className="mt-0.5 text-[11px] text-muted">支持 txt / epub / md / html / fb2 / docx</div>
           </div>
         </button>
       ) : null}
@@ -222,9 +222,9 @@ export default function ShelfPage() {
           <div className="rounded-2xl border border-dashed border-line bg-white/60 px-6 py-12 text-center">
             <div className="font-serif text-[17px]">书架还空着</div>
             <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
-              点上面的「从手机导入小说」，
+              点上面的「从本地导入」，
               <br />
-              把手机里的 txt 或 epub 放进来。
+              把手机里的小说文件放进来。
             </p>
             <button
               onClick={() => fileRef.current?.click()}

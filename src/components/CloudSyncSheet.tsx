@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import Sheet from '@/components/Sheet';
 import {
   CLOUD_SETUP_SQL,
-  DEFAULT_CLOUD_CONFIG,
   clearSyncedIds,
   formatSyncTime,
   loadCloudConfig,
@@ -60,9 +59,9 @@ export default function CloudSyncSheet({ open, onClose }: Props) {
     const current = loadCloudConfig();
     setConfig(current);
     setEditing(!current);
-    setDraftUrl(current?.url ?? DEFAULT_CLOUD_CONFIG.url);
-    setDraftKey(current?.key ?? DEFAULT_CLOUD_CONFIG.key);
-    setDraftCode(current?.code ?? DEFAULT_CLOUD_CONFIG.code);
+    setDraftUrl(current?.url ?? '');
+    setDraftKey(current?.key ?? '');
+    setDraftCode(current?.code ?? '');
     setStatus('');
     setShowSql(false);
   }, [open]);
@@ -145,9 +144,9 @@ export default function CloudSyncSheet({ open, onClose }: Props) {
     clearSyncedIds();
     setConfig(null);
     setEditing(true);
-    setDraftUrl(DEFAULT_CLOUD_CONFIG.url);
-    setDraftKey(DEFAULT_CLOUD_CONFIG.key);
-    setDraftCode(DEFAULT_CLOUD_CONFIG.code);
+    setDraftUrl('');
+    setDraftKey('');
+    setDraftCode('');
     setStatus('已经断开云端，本机的书和进度都还在');
   };
 

@@ -7,6 +7,9 @@ import UpdateBanner from '@/components/UpdateBanner';
 import MePage from '@/pages/MePage';
 import ReaderPage from '@/pages/ReaderPage';
 import ShelfPage from '@/pages/ShelfPage';
+import type { PluginListenerHandle } from '@capacitor/core';
+import { consumeIncomingFile, onIncomingFile } from '@/lib/incoming';
+import { useBookImport } from '@/lib/import';
 import { useLibrary } from '@/lib/store';
 
 /** 安卓物理返回键：先回上一页，已经在首页才退出 */
@@ -74,10 +77,60 @@ function DeleteFloating() {
   );
 }
 
+let handlingIncoming = false;
+
+/** 外部「打开方式」/「分享」调起 Read：取到文件就导入并直接进阅读页 */
+function IncomingFileHandler() {
+  const navigate = useNavigate();
+  const { showToast } = useLibrary();
+  const { importFiles } = useBookImport();
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+    let listener: PluginListenerHandle | undefined;
+
+    const handleIncoming = async () => {
+      if (handlingIncoming) return;
+      handlingIncoming = true;
+      try {
+        const file = await consumeIncomingFile();
+        if (!file) return;
+        const ids = await importFiles([file]);
+        if (ids[0] && !disposed) navigate(`/read/${ids[0]}`);
+      } catch (err) {
+        if (!disposed) showToast(err instanceof Error ? err.message : '文件导入失败');
+      } finally {
+        handlingIncoming = false;
+      }
+    };
+
+    void handleIncoming();
+    void onIncomingFile(() => {
+      void handleIncoming();
+    })
+      .then((handle) => {
+        listener = handle;
+        if (disposed) void handle.remove();
+      })
+      .catch(() => {
+        /* 插件没挂起来也不影响正常使用 */
+      });
+
+    return () => {
+      disposed = true;
+      if (listener) void listener.remove();
+    };
+  }, [importFiles, navigate, showToast]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <>
       <BackHandler />
+      <IncomingFileHandler />
       <Routes>
         <Route path="/" element={<ShelfPage />} />
         <Route path="/me" element={<MePage />} />

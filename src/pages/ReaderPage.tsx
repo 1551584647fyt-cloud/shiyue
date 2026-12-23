@@ -3,16 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Sheet from '@/components/Sheet';
 import { chapterStarts, pageAtOffset, paginate, type Page, type Slice } from '@/lib/paginate';
-import { formatDuration, todayKey, useLibrary } from '@/lib/store';
+import { useLibrary } from '@/lib/store';
 import type { Book, ReaderSettings } from '@/lib/types';
 
 const FONTS: Record<ReaderSettings['font'], string> = {
   serif: "'Read Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif",
   sans: "var(--font-sans)",
-  kai: "'Read Kai', 'Kaiti SC', 'STKaiti', 'KaiTi', 'Songti SC', cursive",
+  xiaolai: "'Read Xiaolai', 'Read WenKai', 'Songti SC', serif",
   wenkai: "'Read WenKai', 'Read Serif', 'Songti SC', serif",
   fangsong: "'Read FangSong', 'Read Serif', 'FangSong', 'STFangsong', serif",
-  mincho: "'Read Mincho', 'Read Serif', 'Songti SC', serif",
+  harmony: "'Read Harmony', 'PingFang SC', 'Noto Sans CJK SC', sans-serif",
   zhisong: "'Read ZhiSong', 'Read Serif', 'Songti SC', serif",
   xihei: "'Read XiHei', 'Read WenKai', 'PingFang SC', 'Noto Sans CJK SC', sans-serif",
 };
@@ -20,10 +20,10 @@ const FONTS: Record<ReaderSettings['font'], string> = {
 const FONT_FAMILY_NAMES: Record<string, string> = {
   serif: 'Read Serif',
   sans: '',
-  kai: 'Read Kai',
+  xiaolai: 'Read Xiaolai',
   wenkai: 'Read WenKai',
   fangsong: 'Read FangSong',
-  mincho: 'Read Mincho',
+  harmony: 'Read Harmony',
   zhisong: 'Read ZhiSong',
   xihei: 'Read XiHei',
 };
@@ -31,10 +31,10 @@ const FONT_FAMILY_NAMES: Record<string, string> = {
 const FONT_OPTIONS: [ReaderSettings['font'], string][] = [
   ['serif', '宋体'],
   ['sans', '黑体'],
-  ['kai', '楷体'],
+  ['xiaolai', '小赖字体'],
   ['wenkai', '霞鹜文楷'],
   ['fangsong', '朱雀仿宋'],
-  ['mincho', '汇文明朝'],
+  ['harmony', '鸿蒙黑体'],
   ['zhisong', '新致宋'],
   ['xihei', '新晰黑'],
 ];
@@ -52,7 +52,7 @@ export default function ReaderPage() {
   const { id = '' } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { getBook, progress, saveProgress, settings, updateSettings, addReadingTime, showToast, daily } =
+  const { getBook, progress, saveProgress, settings, updateSettings, addReadingTime, showToast } =
     useLibrary();
 
   const [book, setBook] = useState<Book | null>(null);
@@ -70,9 +70,7 @@ export default function ReaderPage() {
     done: boolean;
     est: number;
   } | null>(null);
-  const [anim, setAnim] = useState<{ slices: Slice[]; title: string; dir: 1 | -1; key: number } | null>(
-    null,
-  );
+  const [anim, setAnim] = useState<{ slices: Slice[]; dir: 1 | -1; key: number } | null>(null);
 
   const pendingOffset = useRef<number | null>(null);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -259,16 +257,27 @@ export default function ReaderPage() {
     return () => window.clearInterval(timer);
   }, [addReadingTime]);
 
+  const clearAnim = () => {
+    if (animTimer.current) {
+      window.clearTimeout(animTimer.current);
+      animTimer.current = null;
+    }
+    setAnim(null);
+  };
+
   const playAnim = (dir: 1 | -1) => {
     if (!pages.length) return;
+    /* 旧页只作为静止底页垫在新页下面，新页滑完就撤掉；不留 transform 图层，避免翻页残影 */
     setAnim({
       slices: pages[page]?.slices ?? [],
-      title: book?.chapterList[chapter]?.title ?? '',
       dir,
       key: ++animKey.current,
     });
     if (animTimer.current) window.clearTimeout(animTimer.current);
-    animTimer.current = window.setTimeout(() => setAnim(null), 300);
+    animTimer.current = window.setTimeout(() => {
+      animTimer.current = null;
+      setAnim(null);
+    }, 220);
   };
 
   const goNext = useCallback(() => {
@@ -339,7 +348,7 @@ export default function ReaderPage() {
 
   const jumpTo = (idx: number) => {
     if (!book) return;
-    setAnim(null);
+    clearAnim();
     setChapter(clamp(idx, 0, book.chapterList.length - 1));
     setPage(0);
     setSheet(null);
@@ -353,7 +362,7 @@ export default function ReaderPage() {
     while (c < starts.length - 1 && (starts[c + 1] ?? Infinity) <= targetChar) c++;
     const local = (targetChar - (starts[c] ?? 0)) / Math.max(1, book.chapterList[c].text.length);
     const pgs = c === chapter ? pages : pagesOf(c);
-    setAnim(null);
+    clearAnim();
     setChapter(c);
     setPage(clamp(Math.round(clamp(local, 0, 1) * (pgs.length - 1)), 0, Math.max(0, pgs.length - 1)));
   };
@@ -443,20 +452,18 @@ export default function ReaderPage() {
           {anim ? (
             <div
               key={`out-${anim.key}`}
-              className="absolute inset-0"
-              style={{
-                animation: `page-out-${anim.dir > 0 ? 'next' : 'prev'} 260ms cubic-bezier(0.32,0.72,0,1) forwards`,
-              }}
+              className="reader-page pointer-events-none absolute inset-0 z-0"
+              aria-hidden="true"
             >
               {renderSlices(anim.slices)}
             </div>
           ) : null}
           <div
             key={`${chapter}-${page}`}
-            className="reader-page absolute inset-0"
+            className="reader-page absolute inset-0 z-[1]"
             style={{
               animation: anim
-                ? `page-in-${anim.dir > 0 ? 'next' : 'prev'} 260ms cubic-bezier(0.32,0.72,0,1) both`
+                ? `page-in-${anim.dir > 0 ? 'next' : 'prev'} 200ms cubic-bezier(0.22,0.61,0.36,1)`
                 : undefined,
             }}
           >
@@ -604,9 +611,9 @@ export default function ReaderPage() {
         onClose={() => setSheet(null)}
         title="阅读设置"
         dark={night}
-        maxHeight="80vh"
+        maxHeight="72vh"
       >
-        <div className="px-5 pb-6">
+        <div className="px-5 pb-4">
           <Section label="字号" sub={`${settings.fontSize}px`}>
             <div className="flex items-center gap-3">
               <StepBtn
@@ -676,7 +683,7 @@ export default function ReaderPage() {
                 <button
                   key={key}
                   onClick={() => updateSettings({ theme: key })}
-                  className="h-9 w-9 rounded-full"
+                  className="h-8 w-8 rounded-full"
                   style={{
                     background: color,
                     boxShadow:
@@ -691,14 +698,14 @@ export default function ReaderPage() {
           </Section>
 
           <Section label="字体" sub="8 款内置字体">
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-4 gap-1.5">
               {FONT_OPTIONS.map(([key, label]) => {
                 const active = settings.font === key;
                 return (
                   <button
                     key={key}
                     onClick={() => updateSettings({ font: key })}
-                    className="rounded-xl py-2.5 text-[11.5px] transition-colors"
+                    className="rounded-xl py-2 text-[11.5px] transition-colors"
                     style={{
                       background: active
                         ? night
@@ -736,13 +743,6 @@ export default function ReaderPage() {
               }}
             />
           </Section>
-
-          <div
-            className="mt-6 rounded-xl px-3.5 py-3 text-[10.5px] leading-relaxed"
-            style={{ background: night ? 'rgba(255,255,255,0.05)' : '#f7f8fa', color: theme.sub }}
-          >
-            今天已读 {formatDuration(daily[todayKey()] ?? 0)} · 设置只影响阅读器，退出再打开还记得。
-          </div>
         </div>
       </Sheet>
     </div>
@@ -759,8 +759,8 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <div className="pt-5">
-      <div className="mb-2.5 flex items-baseline justify-between">
+    <div className="pt-3.5">
+      <div className="mb-2 flex items-baseline justify-between">
         <span className="text-[12px] font-medium opacity-80">{label}</span>
         {sub ? <span className="text-[10.5px] opacity-50">{sub}</span> : null}
       </div>
@@ -783,7 +783,7 @@ function Pill({
   return (
     <button
       onClick={onClick}
-      className="flex-1 rounded-lg py-2 text-[12px]"
+      className="flex-1 rounded-lg py-1.5 text-[12px]"
       style={{
         background: active ? (night ? 'rgba(255,255,255,0.14)' : '#eef1fb') : night ? 'rgba(255,255,255,0.05)' : '#f7f8fa',
         color: active ? (night ? '#e6e8ea' : '#2b5ce6') : undefined,
@@ -806,7 +806,7 @@ function StepBtn({
   return (
     <button
       onClick={onClick}
-      className="h-8 w-10 shrink-0 rounded-lg text-[12px] font-medium"
+      className="h-7 w-9 shrink-0 rounded-lg text-[12px] font-medium"
       style={{ background: night ? 'rgba(255,255,255,0.08)' : '#f2f3f6' }}
     >
       {children}

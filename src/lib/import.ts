@@ -10,17 +10,18 @@ export function useBookImport() {
   const [busy, setBusy] = useState(false);
 
   const importFiles = useCallback(
-    async (files: FileList | File[]) => {
+    async (files: FileList | File[]): Promise<string[]> => {
       const list = Array.from(files);
-      if (!list.length) return;
+      if (!list.length) return [];
       setBusy(true);
       let ok = 0;
+      const ids: string[] = [];
       const failed: string[] = [];
       for (let i = 0; i < list.length; i++) {
         const file = list[i];
         try {
           const parsed = await parseBookFile(file);
-          await addBooks([
+          const added = await addBooks([
             {
               title: parsed.title,
               author: parsed.author,
@@ -28,7 +29,12 @@ export function useBookImport() {
               hue: HUES[(i + Math.floor(Math.random() * HUES.length)) % HUES.length],
             },
           ]);
-          ok += 1;
+          if (added.length) {
+            ok += 1;
+            ids.push(...added);
+          } else {
+            failed.push(`${file.name}（没读到正文）`);
+          }
         } catch (err) {
           failed.push(`${file.name}（${err instanceof Error ? err.message : '读不出来'}）`);
         }
@@ -36,6 +42,7 @@ export function useBookImport() {
       setBusy(false);
       if (ok) showToast(`已导入 ${ok} 本`);
       if (failed.length) showToast(`没读成功：${failed.join('、')}`);
+      return ids;
     },
     [addBooks, showToast],
   );
