@@ -27,9 +27,7 @@ ws.onmessage = (ev) => {
     return;
   }
   if (msg.method === 'Runtime.consoleAPICalled') {
-    logs.push(
-      `[${msg.params.type}] ${msg.params.args.map((a) => a.value ?? a.description ?? a.type).join(' ')}`,
-    );
+    logs.push(`[${msg.params.type}] ${msg.params.args.map((a) => a.value ?? a.description ?? a.type).join(' ')}`);
   }
   if (msg.method === 'Runtime.exceptionThrown') {
     const d = msg.params.exceptionDetails;

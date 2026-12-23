@@ -1,18 +1,80 @@
-import { ChevronRight, FileUp, Loader2, Plus, Search } from 'lucide-react';
+import { ChevronRight, FileUp, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BookCover from '@/components/BookCover';
+import Sheet from '@/components/Sheet';
 import TabBar from '@/components/TabBar';
 import { useBookImport } from '@/lib/import';
 import { useLibrary } from '@/lib/store';
+import type { BookMeta } from '@/lib/types';
 
 export default function ShelfPage() {
-  const { books, progress } = useLibrary();
+  const { books, progress, syncedIds, removeBook } = useLibrary();
   const { busy, importFiles } = useBookImport();
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
   const [searching, setSearching] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<BookMeta | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const pressRef = useRef({ timer: 0, longFired: false, x: 0, y: 0 });
+
+  const clearPressTimer = () => {
+    if (pressRef.current.timer) {
+      window.clearTimeout(pressRef.current.timer);
+      pressRef.current.timer = 0;
+    }
+  };
+
+  const onPressStart = (e: React.PointerEvent, book: BookMeta) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearPressTimer();
+    pressRef.current.longFired = false;
+    pressRef.current.x = e.clientX;
+    pressRef.current.y = e.clientY;
+    pressRef.current.timer = window.setTimeout(() => {
+      pressRef.current.timer = 0;
+      pressRef.current.longFired = true;
+      try {
+        navigator.vibrate?.(8);
+      } catch {
+        /* 不支持震动就算了 */
+      }
+      setDeleteTarget(book);
+    }, 520);
+  };
+
+  const onPressMove = (e: React.PointerEvent) => {
+    if (!pressRef.current.timer) return;
+    if (
+      Math.abs(e.clientX - pressRef.current.x) > 10 ||
+      Math.abs(e.clientY - pressRef.current.y) > 10
+    ) {
+      clearPressTimer();
+    }
+  };
+
+  const onPressEnd = () => clearPressTimer();
+
+  const openBook = (id: string) => {
+    if (pressRef.current.longFired) {
+      pressRef.current.longFired = false;
+      return;
+    }
+    navigate(`/book/${id}`);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await removeBook(deleteTarget.id);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const sorted = useMemo(() => {
     const score = (id: string) => progress[id]?.updatedAt ?? 0;
@@ -40,7 +102,9 @@ export default function ShelfPage() {
       <header className="flex items-end justify-between px-5 pt-1 pb-3">
         <div>
           <h1 className="font-serif text-[26px] leading-none font-semibold tracking-[0.02em]">书架</h1>
-          <p className="mt-2 text-[11px] text-muted">{books.length ? `共 ${books.length} 本` : '一本书都还没有'}</p>
+          <p className="mt-2 text-[11px] text-muted">
+            {books.length ? `共 ${books.length} 本 · 长按可删除` : '一本书都还没有'}
+          </p>
         </div>
         <div className="flex items-center gap-1 pb-0.5">
           <button
@@ -129,14 +193,21 @@ export default function ShelfPage() {
             return (
               <button
                 key={book.id}
-                className="tap-scale flex flex-col items-start"
-                onClick={() => navigate(`/book/${book.id}`)}
+                className="tap-scale flex touch-manipulation flex-col items-start select-none"
+                onClick={() => openBook(book.id)}
+                onPointerDown={(e) => onPressStart(e, book)}
+                onPointerMove={onPressMove}
+                onPointerUp={onPressEnd}
+                onPointerCancel={onPressEnd}
+                onPointerLeave={onPressEnd}
+                onContextMenu={(e) => e.preventDefault()}
               >
                 <BookCover
                   title={book.title}
                   author={book.author}
                   hue={book.hue}
                   width={90}
+                  synced={Boolean(syncedIds[book.id])}
                   className="w-full"
                   style={{ width: '100%', height: 'auto', aspectRatio: '3 / 4' }}
                 />
@@ -171,6 +242,38 @@ export default function ShelfPage() {
       ) : (
         <div className="px-5 py-16 text-center text-[12.5px] text-muted">没有匹配的书</div>
       )}
+
+      <Sheet
+        open={deleteTarget !== null}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        title="删除这本书？"
+        maxHeight="56vh"
+      >
+        <div className="px-5 pb-7">
+          <p className="text-[12.5px] leading-relaxed text-ink-2">
+            将《{deleteTarget?.title}》从书架、本地和云端一起删除，阅读进度也会删掉；阅读时长统计会保留。
+          </p>
+          <div className="mt-5 flex gap-2.5">
+            <button
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+              className="flex-1 rounded-xl bg-paper py-3 text-[13px] font-medium text-ink-2 disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              disabled={deleting}
+              onClick={() => void confirmDelete()}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#c4534a] py-3 text-[13px] font-medium text-white disabled:opacity-50"
+            >
+              {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+              {deleting ? '删除中…' : '删除'}
+            </button>
+          </div>
+        </div>
+      </Sheet>
 
       <TabBar />
     </div>

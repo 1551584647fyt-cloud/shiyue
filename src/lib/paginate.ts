@@ -9,6 +9,8 @@ export type PageStyle = {
   fontFamily: string;
   /** 段间距（px） */
   gap: number;
+  /** 字体文件加载完等情况下换一个缓存分区，强制重新排版 */
+  salt?: number;
 };
 
 let measureEl: HTMLDivElement | null = null;
@@ -56,6 +58,7 @@ export function paginate(text: string, style: PageStyle): Page[] {
     style.lineHeight,
     style.fontFamily,
     style.gap,
+    style.salt ?? 0,
     text.length,
     text.slice(0, 24),
     text.slice(-24),

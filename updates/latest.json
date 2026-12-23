@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
-  "url": "https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs/updates/bundle-202612231418.zip",
-  "size": 150581,
-  "sha256": "8904b0d54b5fa0f805f4bb08d29298c1ebbc22323c3e4585a7f3f0d9847dfdfd",
-  "notes": "切换到和手帳同款热更新（线上站点清单 + 构建戳 + 全局进度浮条）；1.1.0 老版本从这里桥接一次"
+  "version": "1.2.1",
+  "url": "https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs/updates/bundle-202612231456.zip",
+  "size": 4378189,
+  "sha256": "9856e7e27354ae91ba9bb1d5f2f6536bc1f148558135531f0e937ebad0fd8982",
+  "notes": "Read v1.2.1：滑动翻页、全书页码/百分比、内置字体、莫兰迪封面、长按删书、Supabase 云同步（书+进度）；1.1.0 老版本从这里桥接一次，1.2.0+ 走线上站点清单"
 }

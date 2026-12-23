@@ -1,14 +1,14 @@
 import { ChevronLeft, ChevronRight, List, Play, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import BookCover from '@/components/BookCover';
+import BookCover, { morandiPair } from '@/components/BookCover';
 import { formatWords, useLibrary } from '@/lib/store';
 import type { Book } from '@/lib/types';
 
 export default function BookDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { getBook, books, progress, removeBook } = useLibrary();
+  const { getBook, books, progress, removeBook, syncedIds } = useLibrary();
   const [book, setBook] = useState<Book | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [showAllChapters, setShowAllChapters] = useState(false);
@@ -44,13 +44,14 @@ export default function BookDetailPage() {
   }
 
   const pct = Math.round((prog?.percent ?? 0) * 100);
+  const pair = morandiPair(book.hue);
 
   return (
     <div className="min-h-full pb-24">
       <div
         className="safe-top px-5 pt-2 pb-14"
         style={{
-          background: `linear-gradient(170deg, hsl(${book.hue} 32% 30%) 0%, hsl(${book.hue + 14} 26% 18%) 100%)`,
+          background: `linear-gradient(170deg, ${pair.top} 0%, ${pair.bottom} 100%)`,
         }}
       >
         <div className="flex items-center justify-between">
@@ -63,7 +64,11 @@ export default function BookDetailPage() {
           </button>
           <button
             onClick={() => {
-              if (window.confirm(`把《${book.title}》从书架移除？阅读进度也会一起删掉。`)) {
+              if (
+                window.confirm(
+                  `把《${book.title}》从书架删除？本地和云端的这本书都会删掉，阅读进度也会删；阅读时长统计会保留。`,
+                )
+              ) {
                 void removeBook(book.id).then(() => navigate('/', { replace: true }));
               }
             }}
@@ -75,7 +80,13 @@ export default function BookDetailPage() {
         </div>
 
         <div className="mt-4 flex gap-4">
-          <BookCover title={book.title} author={book.author} hue={book.hue} width={96} />
+          <BookCover
+            title={book.title}
+            author={book.author}
+            hue={book.hue}
+            width={96}
+            synced={Boolean(syncedIds[book.id])}
+          />
           <div className="min-w-0 flex-1 pt-0.5 text-white">
             <h1 className="font-serif text-[20px] leading-snug font-semibold">{book.title}</h1>
             <p className="mt-1 text-[12px] text-white/70">{book.author}</p>

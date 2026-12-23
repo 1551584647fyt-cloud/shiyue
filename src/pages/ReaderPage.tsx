@@ -7,9 +7,15 @@ import { formatDuration, todayKey, useLibrary } from '@/lib/store';
 import type { Book } from '@/lib/types';
 
 const FONTS: Record<string, string> = {
-  serif: 'var(--font-serif)',
-  sans: 'var(--font-sans)',
-  kai: 'var(--font-kai)',
+  serif: "'Read Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif",
+  sans: "var(--font-sans)",
+  kai: "'Read Kai', 'Kaiti SC', 'STKaiti', 'KaiTi', 'Songti SC', cursive",
+};
+
+const FONT_FAMILY_NAMES: Record<string, string> = {
+  serif: 'Read Serif',
+  sans: '',
+  kai: 'Read Kai',
 };
 
 const THEMES = {
@@ -34,6 +40,14 @@ export default function ReaderPage() {
   const [ui, setUi] = useState(false);
   const [sheet, setSheet] = useState<'toc' | 'settings' | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [fontTick, setFontTick] = useState(0);
+  const [counts, setCounts] = useState<{
+    key: string;
+    counts: number[];
+    cursor: number;
+    done: boolean;
+    est: number;
+  } | null>(null);
   const [anim, setAnim] = useState<{ slices: Slice[]; title: string; dir: 1 | -1; key: number } | null>(
     null,
   );
@@ -50,7 +64,7 @@ export default function ReaderPage() {
   const theme = THEMES[settings.theme];
   const night = settings.theme === 'night';
 
-  /* ── 打开：接着上次的位置 ────────── */
+  /* ── 打开：接着上次的位置 ───────────────────────── */
   useEffect(() => {
     if (loadedRef.current) return;
     loadedRef.current = true;
@@ -70,7 +84,7 @@ export default function ReaderPage() {
     });
   }, [getBook, id, params]);
 
-  /* ── 量一下能放字的区域 ─────────── */
+  /* ── 量一下能放字的区域 ─────────────────────────── */
   useEffect(() => {
     const el = areaRef.current;
     if (!el) return;
@@ -89,8 +103,9 @@ export default function ReaderPage() {
       lineHeight: settings.lineHeight,
       fontFamily: FONTS[settings.font],
       gap: Math.round(settings.fontSize * 0.62),
+      salt: fontTick,
     }),
-    [size, settings.fontSize, settings.lineHeight, settings.font],
+    [size, settings.fontSize, settings.lineHeight, settings.font, fontTick],
   );
 
   const pagesOf = useCallback(
@@ -107,7 +122,7 @@ export default function ReaderPage() {
   }, [book, chapter, size, style]);
 
   /* 记住当前页在章内的位置：换字号、转屏之后还停在同一句话 */
-  const styleKey = `${settings.fontSize}|${settings.lineHeight}|${settings.font}`;
+  const styleKey = `${settings.fontSize}|${settings.lineHeight}|${settings.font}|${fontTick}`;
   const styleKeyRef = useRef(styleKey);
   const pageStartRef = useRef(0);
   useEffect(() => {
@@ -144,7 +159,60 @@ export default function ReaderPage() {
     return clamp(abs / totalChars, 0, 1);
   }, [book, pages, page, chapter, starts, totalChars]);
 
-  /* ── 存进度 ─────────────────────── */
+  /* 全书总页数：按现在的字号/字体/屏幕分批把每一章排一遍，大书也不卡首屏 */
+  const countKey = `${book?.id ?? ''}|${styleKey}|${Math.round(size.w)}x${Math.round(size.h)}`;
+  useEffect(() => {
+    if (!book || size.w < 80 || size.h < 80) return;
+    let cancelled = false;
+    const total = book.chapterList.length;
+    const arr = new Array<number>(total).fill(0);
+    let idx = 0;
+    let doneChars = 0;
+    let donePages = 0;
+    const allChars = book.chapterList.reduce((n, c) => n + c.text.length, 0) || 1;
+    const step = () => {
+      if (cancelled) return;
+      const started = performance.now();
+      while (idx < total && (idx === 0 || performance.now() - started < 10)) {
+        const text = book.chapterList[idx]?.text ?? '';
+        const n = paginate(text, style).length;
+        arr[idx] = n;
+        doneChars += text.length;
+        donePages += n;
+        idx += 1;
+      }
+      if (cancelled) return;
+      const est = Math.round((donePages / Math.max(1, doneChars)) * allChars);
+      setCounts({
+        key: countKey,
+        counts: arr.slice(),
+        cursor: idx,
+        done: idx >= total,
+        est,
+      });
+      if (idx < total) window.setTimeout(step, 0);
+    };
+    step();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book, style, countKey]);
+
+  const countsOk = counts?.key === countKey;
+  const beforeReady = Boolean(countsOk && counts && counts.cursor > chapter);
+  const beforePages = beforeReady
+    ? counts!.counts.slice(0, chapter).reduce((a, b) => a + b, 0)
+    : 0;
+  const totalPages = countsOk && counts?.done
+    ? counts.counts.reduce((a, b) => a + b, 0)
+    : 0;
+  const pageNow = beforeReady ? beforePages + page + 1 : page + 1;
+  /* 大书算全书总页数要几秒，先用已排好的章节估一个数，算完再换成准数 */
+  const estimate = countsOk && counts?.est ? Math.max(pageNow, counts.est) : 0;
+  const pageText = `${pageNow}/${totalPages || estimate || '…'}`;
+
+  /* ── 存进度 ─────────────────────────────────────── */
   useEffect(() => {
     if (!book || !pages.length) return;
     saveProgress(book.id, {
@@ -156,7 +224,7 @@ export default function ReaderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book?.id, chapter, page, percent]);
 
-  /* ── 记阅读时长：在页面上每 15 秒记一次 ─── */
+  /* ── 记阅读时长：在页面上每 15 秒记一次 ─────────── */
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') addReadingTime(15);
@@ -206,6 +274,24 @@ export default function ReaderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book, page, chapter, pagesOf, showToast]);
 
+  /* 选中的内置字体要等文件加载完再排版，否则量出来的是回退字体的宽度 */
+  useEffect(() => {
+    const family = FONT_FAMILY_NAMES[settings.font];
+    if (!family) return;
+    let alive = true;
+    const bump = () => {
+      if (alive) setFontTick((n) => n + 1);
+    };
+    if (document.fonts?.load) {
+      document.fonts.load(`20px "${family}"`, '天地玄黄').then(bump).catch(bump);
+    } else {
+      bump();
+    }
+    return () => {
+      alive = false;
+    };
+  }, [settings.font]);
+
   /* 键盘：电脑上也能翻 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -249,22 +335,21 @@ export default function ReaderPage() {
     const dx = e.clientX - gesture.current.x;
     const dy = e.clientY - gesture.current.y;
     const rect = e.currentTarget.getBoundingClientRect();
+    const swipeMin = Math.max(36, rect.width * 0.1);
 
-    if (ui) {
-      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
-        setUi(false);
-        return;
-      }
-      setUi(false);
-      return;
-    }
-
-    if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+    /* 横向滑动翻页：先判断滑，再判断点，呼出菜单时也能直接滑 */
+    if (Math.abs(dx) > swipeMin && Math.abs(dx) > Math.abs(dy) * 1.1) {
+      if (ui) setUi(false);
       if (dx < 0) goNext();
       else goPrev();
       return;
     }
+
     if (Math.abs(dx) < 14 && Math.abs(dy) < 14) {
+      if (ui) {
+        setUi(false);
+        return;
+      }
       const rel = (e.clientX - rect.left) / rect.width;
       if (rel < 0.32) goPrev();
       else if (rel > 0.68) goNext();
@@ -305,18 +390,26 @@ export default function ReaderPage() {
     >
       {/* 正文区：左右留白按屏宽算，字大时看着不那么挤 */}
       <div
-        className="flex-1 overflow-hidden transition-opacity duration-200"
+        className="flex-1 overflow-hidden"
         style={{
           paddingLeft: 'max(22px, 6vw)',
           paddingRight: 'max(22px, 6vw)',
           paddingTop: 'calc(env(safe-area-inset-top) + 30px)',
           paddingBottom: 44,
-          opacity: ui ? 0.28 : 1,
+          touchAction: 'none',
         }}
         onPointerDown={(e) => {
           gesture.current = { x: e.clientX, y: e.clientY, t: Date.now() };
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            /* 某些浏览器不支持就算了 */
+          }
         }}
         onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          /* 触摸被系统打断时不误翻页 */
+        }}
       >
         {/* ref 放在没有内边距的这一层：拿到的才是真正能排字的宽高 */}
         <div ref={areaRef} className="relative h-full w-full">
@@ -345,15 +438,14 @@ export default function ReaderPage() {
         </div>
       </div>
 
-      {/* 页脚：章节 · 百分比 · 时间 */}
+      {/* 页脚：章节 · 全书页码/总页数 · 百分比 */}
       <div
-        className="pointer-events-none flex items-center justify-between px-[max(22px,6vw)] pb-[max(env(safe-area-inset-bottom),10px)] text-[10.5px]"
+        className="pointer-events-none flex items-center justify-between gap-3 px-[max(22px,6vw)] pb-[max(env(safe-area-inset-bottom),10px)] text-[10.5px]"
         style={{ color: theme.sub }}
       >
-        <span className="max-w-[52%] truncate">{book.chapterList[chapter]?.title}</span>
-        <span className="tabular-nums">
-          {Math.round(percent * 100)}% · {new Date().getHours().toString().padStart(2, '0')}:
-          {new Date().getMinutes().toString().padStart(2, '0')}
+        <span className="min-w-0 flex-1 truncate">{book.chapterList[chapter]?.title}</span>
+        <span className="shrink-0 tabular-nums">
+          {pageText} · {Math.round(percent * 100)}%
         </span>
       </div>
 
@@ -433,7 +525,7 @@ export default function ReaderPage() {
               第 {chapter + 1} / {book.chapterList.length} 章
             </span>
             <span className="tabular-nums">
-              {page + 1} / {pages.length || 1} 页 · {Math.round(percent * 100)}%
+              {pageText} 页 · {Math.round(percent * 100)}%
             </span>
           </div>
         </div>
@@ -592,10 +684,7 @@ export default function ReaderPage() {
             </div>
           </Section>
 
-          <Section
-            label="亮度"
-            sub={settings.dim === 0 ? '最亮' : `${Math.round((1 - settings.dim * 0.6) * 100)}%`}
-          >
+          <Section label="亮度" sub={settings.dim === 0 ? '最亮' : `${Math.round((1 - settings.dim * 0.6) * 100)}%`}>
             <input
               type="range"
               min={0}
@@ -659,13 +748,7 @@ function Pill({
       onClick={onClick}
       className="flex-1 rounded-lg py-2 text-[12px]"
       style={{
-        background: active
-          ? night
-            ? 'rgba(255,255,255,0.14)'
-            : '#eef1fb'
-          : night
-            ? 'rgba(255,255,255,0.05)'
-            : '#f7f8fa',
+        background: active ? (night ? 'rgba(255,255,255,0.14)' : '#eef1fb') : night ? 'rgba(255,255,255,0.05)' : '#f7f8fa',
         color: active ? (night ? '#e6e8ea' : '#2b5ce6') : undefined,
       }}
     >

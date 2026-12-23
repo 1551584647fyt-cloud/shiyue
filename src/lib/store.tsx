@@ -9,6 +9,21 @@ import {
   type ReactNode,
 } from 'react';
 import { bookDb } from './db';
+import {
+  addPendingDelete,
+  cloudDeleteBook,
+  cloudDeleteTombstone,
+  cloudFetchAll,
+  cloudUpsert,
+  cloudWriteTombstone,
+  loadCloudConfig,
+  loadPendingDeletes,
+  loadSyncedIds,
+  removePendingDelete,
+  replaceSyncedIds,
+  saveCloudConfig,
+  type CloudSyncResult,
+} from './cloud';
 import { countWords } from './parse';
 import type { Book, BookMeta, Progress, ReaderSettings } from './types';
 import { SAMPLE_BOOKS } from '@/data/samples';
@@ -55,6 +70,8 @@ type Ctx = {
   progress: Record<string, Progress>;
   settings: ReaderSettings;
   daily: Record<string, number>;
+  syncedIds: Record<string, number>;
+  cloudSyncing: boolean;
   toast: string | null;
   showToast: (msg: string) => void;
   addBooks: (input: AddBookInput[]) => Promise<string[]>;
@@ -63,6 +80,7 @@ type Ctx = {
   saveProgress: (id: string, next: Omit<Progress, 'updatedAt'>) => void;
   addReadingTime: (seconds: number) => void;
   updateSettings: (patch: Partial<ReaderSettings>) => void;
+  syncCloud: (opts?: { silent?: boolean }) => Promise<CloudSyncResult | null>;
 };
 
 export type AddBookInput = {
@@ -102,10 +120,22 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [daily, setDaily] = useState<Record<string, number>>(() =>
     read<Record<string, number>>(DAILY_KEY, {}),
   );
+  const [syncedIds, setSyncedIds] = useState<Record<string, number>>(() => loadSyncedIds());
+  const [cloudSyncing, setCloudSyncing] = useState(false);
   const [ready, setReady] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const cache = useRef(new Map<string, Book>());
   const toastTimer = useRef<number | null>(null);
+  const booksRef = useRef(books);
+  const progressRef = useRef(progress);
+  booksRef.current = books;
+  progressRef.current = progress;
+
+  const syncingRef = useRef(false);
+  const syncTimer = useRef<number | null>(null);
+  const syncCloudRef = useRef<(opts?: { silent?: boolean }) => Promise<CloudSyncResult | null>>(
+    null as never,
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -113,60 +143,305 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     toastTimer.current = window.setTimeout(() => setToast(null), 1800);
   }, []);
 
-  const addBooks = useCallback(async (input: AddBookInput[]) => {
-    const added: BookMeta[] = [];
-    for (const item of input) {
-      const chapters = item.chapters.filter((c) => c.text.trim());
-      if (!chapters.length) continue;
-      const id =
-        item.id ?? `b_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      const book: Book = {
-        id,
-        title: item.title.trim() || '未命名',
-        author: item.author.trim() || '佚名',
-        intro: item.intro ?? '',
-        hue: item.hue ?? Math.floor(Math.random() * 360),
-        chapters: chapters.length,
-        words: chapters.reduce((n, c) => n + countWords(c.text), 0),
-        source: item.source ?? 'import',
-        addedAt: Date.now(),
-        chapterList: chapters,
-      };
-      await bookDb.put(book);
-      cache.current.set(id, book);
-      const { chapterList: _omit, ...meta } = book;
-      void _omit;
-      added.push(meta);
-    }
-    if (added.length) {
+  /* 封面小勾跟着 localStorage 里的已同步书目走 */
+  useEffect(() => {
+    const refresh = () => setSyncedIds(loadSyncedIds());
+    window.addEventListener('read:cloud-synced', refresh);
+    return () => window.removeEventListener('read:cloud-synced', refresh);
+  }, []);
+
+  const scheduleAutoSync = useCallback((delay = 4000) => {
+    if (!loadCloudConfig()) return;
+    if (syncTimer.current) window.clearTimeout(syncTimer.current);
+    syncTimer.current = window.setTimeout(() => {
+      syncTimer.current = null;
+      void syncCloudRef.current?.({ silent: true });
+    }, delay);
+  }, []);
+
+  /* ── 云同步：书籍全文 + 阅读进度，按云端、本机各自最新的来 ── */
+  const syncCloud = useCallback(
+    async (opts?: { silent?: boolean }): Promise<CloudSyncResult | null> => {
+      const config = loadCloudConfig();
+      if (!config) return null;
+      if (syncingRef.current) return null;
+      syncingRef.current = true;
+      setCloudSyncing(true);
+      try {
+        const rows = await cloudFetchAll(config);
+        const cloudBooks = new Map<string, Book>();
+        const cloudProgress = new Map<string, Progress>();
+        const tombstones = new Map<string, number>();
+
+        for (const row of rows) {
+          const updatedAt = Date.parse(row.updated_at) || 0;
+          if (row.kind === 'book') {
+            const book = row.payload as Book;
+            if (book && book.id && Array.isArray(book.chapterList)) {
+              cloudBooks.set(row.item_id, book);
+            }
+          } else if (row.kind === 'progress') {
+            const prog = row.payload as Progress;
+            if (prog && typeof prog === 'object') cloudProgress.set(row.item_id, prog);
+          } else if (row.kind === 'deleted') {
+            const stamp = (row.payload as { deletedAt?: number })?.deletedAt;
+            tombstones.set(row.item_id, typeof stamp === 'number' ? stamp : updatedAt);
+          }
+        }
+
+        let localBooks = read<BookMeta[]>(LIB_KEY, []);
+        const localProgress = read<Record<string, Progress>>(PROG_KEY, {});
+        const syncedMap = loadSyncedIds();
+        const result: CloudSyncResult = {
+          uploadedBooks: 0,
+          downloadedBooks: 0,
+          pushedProgress: 0,
+          pulledProgress: 0,
+          deletedBooks: 0,
+        };
+
+        /* 上次云端没删成功的，这次先补删 */
+        const pendingBefore = loadPendingDeletes();
+        for (const [id, at] of Object.entries(pendingBefore)) {
+          try {
+            await cloudDeleteBook(config, id);
+            await cloudWriteTombstone(config, id, at);
+            removePendingDelete(id);
+            /* 这次拉取的旧列表里可能还有它，别又当新书下载回来 */
+            tombstones.set(id, at);
+            cloudBooks.delete(id);
+            cloudProgress.delete(id);
+          } catch {
+            /* 下次再试 */
+          }
+        }
+        const pending = loadPendingDeletes();
+
+        /* 1. 云端墓碑：别的设备删掉的书，本机也删（但阅读时长 daily 不动） */
+        const removed = new Set<string>();
+        for (const [id, deletedAt] of tombstones) {
+          const meta = localBooks.find((b) => b.id === id);
+          if (!meta) continue;
+          const localTouched = Math.max(localProgress[id]?.updatedAt ?? 0, meta.addedAt ?? 0);
+          if (deletedAt >= localTouched) removed.add(id);
+        }
+        if (removed.size) {
+          for (const id of removed) {
+            await bookDb.remove(id);
+            cache.current.delete(id);
+            delete localProgress[id];
+            delete syncedMap[id];
+            result.deletedBooks += 1;
+          }
+          localBooks = localBooks.filter((b) => !removed.has(b.id));
+          write(LIB_KEY, localBooks);
+          write(PROG_KEY, localProgress);
+        }
+
+        /* 2. 云端有、本机没有的书 → 拉下来进书架 */
+        for (const [id, book] of cloudBooks) {
+          if (pending[id] || removed.has(id)) continue;
+          const deletedAt = tombstones.get(id);
+          if (deletedAt !== undefined) {
+            const localMeta = localBooks.find((b) => b.id === id);
+            if (!localMeta || deletedAt >= (localMeta.addedAt ?? 0)) continue;
+          }
+          if (localBooks.some((b) => b.id === id)) {
+            syncedMap[id] = Date.now();
+            continue;
+          }
+          await bookDb.put(book);
+          cache.current.set(id, book);
+          const { chapterList: _omit, ...meta } = book;
+          void _omit;
+          localBooks.push({ ...meta, id });
+          result.downloadedBooks += 1;
+          syncedMap[id] = Date.now();
+        }
+        if (result.downloadedBooks) {
+          const seen = new Set<string>();
+          localBooks = localBooks.filter((b) =>
+            seen.has(b.id) ? false : (seen.add(b.id), true),
+          );
+          write(LIB_KEY, localBooks);
+        }
+        if (removed.size || result.downloadedBooks) setBooks(localBooks);
+
+        /* 3. 本机有、云端没有的书 → 把全文传上去 */
+        for (const meta of localBooks) {
+          if (pending[meta.id] || removed.has(meta.id)) continue;
+          const deletedAt = tombstones.get(meta.id);
+          if (deletedAt !== undefined) {
+            if (deletedAt >= (meta.addedAt ?? 0)) continue;
+            /* 删掉之后又重新加回来的书（比如重新装的样书），把旧墓碑清掉 */
+            try {
+              await cloudDeleteTombstone(config, meta.id);
+              tombstones.delete(meta.id);
+            } catch {
+              continue;
+            }
+          }
+          if (cloudBooks.has(meta.id)) {
+            if (!syncedMap[meta.id]) syncedMap[meta.id] = Date.now();
+            continue;
+          }
+          const full = cache.current.get(meta.id) ?? (await bookDb.get(meta.id));
+          if (!full) continue;
+          await cloudUpsert(config, [{ kind: 'book', item_id: meta.id, payload: full }]);
+          result.uploadedBooks += 1;
+          syncedMap[meta.id] = Date.now();
+        }
+
+        /* 4. 阅读进度各自取最新的；新的推上去，云端更新的拉下来 */
+        const allIds = new Set<string>([
+          ...localBooks.map((b) => b.id),
+          ...cloudProgress.keys(),
+        ]);
+        const upProgress: { kind: 'progress'; item_id: string; payload: Progress }[] = [];
+        let progressChanged = false;
+        for (const id of allIds) {
+          if (removed.has(id) || tombstones.has(id) || pending[id]) continue;
+          const local = localProgress[id];
+          const cloud = cloudProgress.get(id);
+          const localAt = Number(local?.updatedAt) || 0;
+          const cloudAt = Number(cloud?.updatedAt) || 0;
+          if (cloud && (!local || cloudAt > localAt)) {
+            localProgress[id] = { ...cloud, updatedAt: cloudAt || Date.now() };
+            progressChanged = true;
+            result.pulledProgress += 1;
+          } else if (local && (!cloud || localAt > cloudAt)) {
+            upProgress.push({ kind: 'progress', item_id: id, payload: local });
+          }
+        }
+        if (upProgress.length) {
+          await cloudUpsert(config, upProgress);
+          result.pushedProgress = upProgress.length;
+        }
+        if (progressChanged) {
+          write(PROG_KEY, localProgress);
+          setProgress(localProgress);
+        }
+
+        /* 已从本机消失的书，封面勾也去掉 */
+        const alive = new Set(localBooks.map((b) => b.id));
+        for (const id of Object.keys(syncedMap)) {
+          if (!alive.has(id)) delete syncedMap[id];
+        }
+        replaceSyncedIds(syncedMap);
+        saveCloudConfig({ ...config, lastSyncAt: Date.now(), lastError: undefined });
+
+        if (!opts?.silent) {
+          const parts: string[] = [];
+          if (result.uploadedBooks) parts.push(`上传 ${result.uploadedBooks} 本`);
+          if (result.downloadedBooks) parts.push(`下载 ${result.downloadedBooks} 本`);
+          if (result.pushedProgress || result.pulledProgress) parts.push('进度已同步');
+          if (result.deletedBooks) parts.push(`删除 ${result.deletedBooks} 本`);
+          showToast(parts.length ? `同步完成：${parts.join('、')}` : '同步完成，已是最新');
+        }
+        return result;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : '同步失败';
+        const now = loadCloudConfig();
+        if (now) saveCloudConfig({ ...now, lastError: msg });
+        if (!opts?.silent) showToast(msg);
+        return null;
+      } finally {
+        syncingRef.current = false;
+        setCloudSyncing(false);
+      }
+    },
+    [showToast],
+  );
+  syncCloudRef.current = syncCloud;
+
+  const addBooks = useCallback(
+    async (input: AddBookInput[]) => {
+      const added: BookMeta[] = [];
+      for (const item of input) {
+        const chapters = item.chapters.filter((c) => c.text.trim());
+        if (!chapters.length) continue;
+        const id =
+          item.id ?? `b_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const book: Book = {
+          id,
+          title: item.title.trim() || '未命名',
+          author: item.author.trim() || '佚名',
+          intro: item.intro ?? '',
+          hue: item.hue ?? Math.floor(Math.random() * 360),
+          chapters: chapters.length,
+          words: chapters.reduce((n, c) => n + countWords(c.text), 0),
+          source: item.source ?? 'import',
+          addedAt: Date.now(),
+          chapterList: chapters,
+        };
+        await bookDb.put(book);
+        cache.current.set(id, book);
+        const { chapterList: _omit, ...meta } = book;
+        void _omit;
+        added.push(meta);
+      }
+      if (added.length) {
+        setBooks((prev) => {
+          const seen = new Set<string>();
+          /* 新加的排前面；同一本重复加入只留最新的一份 */
+          const next = [...added.slice().reverse(), ...prev].filter((b) =>
+            seen.has(b.id) ? false : (seen.add(b.id), true),
+          );
+          write(LIB_KEY, next);
+          return next;
+        });
+        scheduleAutoSync(1500);
+      }
+      return added.map((b) => b.id);
+    },
+    [scheduleAutoSync],
+  );
+
+  const removeBook = useCallback(
+    async (id: string) => {
+      const title = booksRef.current.find((b) => b.id === id)?.title;
+      await bookDb.remove(id);
+      cache.current.delete(id);
       setBooks((prev) => {
-        const seen = new Set<string>();
-        /* 新加的排前面；同一本重复加入只留最新的一份 */
-        const next = [...added.slice().reverse(), ...prev].filter((b) =>
-          seen.has(b.id) ? false : (seen.add(b.id), true),
-        );
+        const next = prev.filter((b) => b.id !== id);
         write(LIB_KEY, next);
         return next;
       });
-    }
-    return added.map((b) => b.id);
-  }, []);
+      /* 进度跟着书删；每天的阅读时长统计在 shiyue:daily 里，不动 */
+      setProgress((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        write(PROG_KEY, next);
+        return next;
+      });
+      const syncedMap = loadSyncedIds();
+      if (id in syncedMap) {
+        delete syncedMap[id];
+        replaceSyncedIds(syncedMap);
+      }
 
-  const removeBook = useCallback(async (id: string) => {
-    await bookDb.remove(id);
-    cache.current.delete(id);
-    setBooks((prev) => {
-      const next = prev.filter((b) => b.id !== id);
-      write(LIB_KEY, next);
-      return next;
-    });
-    setProgress((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      write(PROG_KEY, next);
-      return next;
-    });
-  }, []);
+      const config = loadCloudConfig();
+      if (!config) {
+        showToast(title ? `已删除《${title}》` : '已删除');
+        return;
+      }
+
+      const deletedAt = Date.now();
+      addPendingDelete(id, deletedAt);
+      try {
+        await cloudDeleteBook(config, id);
+        await cloudWriteTombstone(config, id, deletedAt);
+        removePendingDelete(id);
+        showToast(title ? `已删除《${title}》（本地和云端都删了）` : '已删除');
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : '云端删除失败';
+        saveCloudConfig({ ...config, lastError: `删除云端副本失败：${msg}` });
+        showToast('已从本地删除，云端没删成功，下次同步会补删');
+        scheduleAutoSync(8000);
+      }
+    },
+    [scheduleAutoSync, showToast],
+  );
 
   const getBook = useCallback(async (id: string) => {
     const hit = cache.current.get(id);
@@ -176,13 +451,17 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return fromDb;
   }, []);
 
-  const saveProgress = useCallback((id: string, next: Omit<Progress, 'updatedAt'>) => {
-    setProgress((prev) => {
-      const merged = { ...prev, [id]: { ...next, updatedAt: Date.now() } };
-      write(PROG_KEY, merged);
-      return merged;
-    });
-  }, []);
+  const saveProgress = useCallback(
+    (id: string, next: Omit<Progress, 'updatedAt'>) => {
+      setProgress((prev) => {
+        const merged = { ...prev, [id]: { ...next, updatedAt: Date.now() } };
+        write(PROG_KEY, merged);
+        return merged;
+      });
+      scheduleAutoSync(6000);
+    },
+    [scheduleAutoSync],
+  );
 
   const addReadingTime = useCallback((seconds: number) => {
     if (seconds < 1) return;
@@ -227,6 +506,20 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     void boot();
   }, [addBooks]);
 
+  /* 启动 2.5 秒后悄悄同步一次，之后每次回到前台也补一次 */
+  useEffect(() => {
+    if (!ready) return;
+    scheduleAutoSync(2500);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') scheduleAutoSync(1200);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      if (syncTimer.current) window.clearTimeout(syncTimer.current);
+    };
+  }, [ready, scheduleAutoSync]);
+
   const value = useMemo<Ctx>(
     () => ({
       books,
@@ -234,6 +527,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       progress,
       settings,
       daily,
+      syncedIds,
+      cloudSyncing,
       toast,
       showToast,
       addBooks,
@@ -242,6 +537,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       saveProgress,
       addReadingTime,
       updateSettings,
+      syncCloud,
     }),
     [
       books,
@@ -249,6 +545,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       progress,
       settings,
       daily,
+      syncedIds,
+      cloudSyncing,
       toast,
       showToast,
       addBooks,
@@ -257,6 +555,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       saveProgress,
       addReadingTime,
       updateSettings,
+      syncCloud,
     ],
   );
 

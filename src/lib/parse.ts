@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import type { Chapter } from './types';
 
-/* ── 纯文本 ──────────────────────────────────────── */
+/* ── 纯文本 ─────────────────────────────────────────── */
 
 /** 中文 txt 十有八九是 GBK，先按 UTF-8 严解，崩了再退回 GBK */
 export function decodeText(buf: ArrayBuffer): string {
@@ -77,7 +77,7 @@ export function countWords(text: string): number {
   return text.replace(/\s/g, '').length;
 }
 
-/* ── epub ─────────────────────────────────────────── */
+/* ── epub ───────────────────────────────────────────── */
 
 function htmlToText(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');

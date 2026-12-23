@@ -1,18 +1,20 @@
 # Read · 本地小说阅读器（Android）
 
 一个能离线看小说的安卓 App，界面参考微信读书：书架、书籍详情、阅读器、我的。
-书源来自**本地导入的 txt / epub**，加上内置的 5 本样书；不联网、不登录、不采集数据。
+书源来自**本地导入的 txt / epub**，加上内置的 5 本样书；不登录、不采集数据。可选开启 Supabase 云同步（书和阅读进度）。
 
 - 应用名：Read（之前叫「拾页」，1.1.0 起改名，包名不变）
 - 包名：`com.fangyuting.shiyue`
-- 版本：1.2.0
+- 版本：1.2.1
 - 技术栈：React 19 + TypeScript + Vite 8 + Tailwind v4 + Capacitor 7（Android WebView）
 - 在线版（网页，也是热更新清单/包的托管站点）：https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs
 
 ## 功能
 
 **书架**
-- 3 列封面网格，按 hue 生成渐变字封面（无需封面图）
+- 3 列封面网格，莫兰迪色系渐变字封面（无需封面图）
+- 长按书本弹出删除确认：本地和云端一起删，阅读进度也删，但每天的阅读时长统计保留
+- 已同步到云端的书，封面右下角显示一个圈里的小勾
 - 顶部「从手机导入小说」卡片：直接选手机里的 txt / epub（GBK 编码自动识别），导入完就上架
 - 继续阅读卡片：显示最近在读的书、进度百分比、章节数
 - 书名搜索过滤；右上角「+」也能导入
@@ -25,7 +27,10 @@
 
 **阅读器**
 - 真实分页：离屏测量 + 逐段贪心 + 二分找每页字数，回退到句末标点，不会把句子劈开
-- 左右点按翻页（左 32% / 右 32%）、横向滑动翻页、跨章连续翻页
+- 左右点按翻页（左 32% / 右 32%）、横向滑动翻页（`touch-action: none`，安卓 WebView 上也能滑）、跨章连续翻页
+- 页脚显示全书页码/总页数和百分比（如 `20/1223 · 15%`），大书分批算总页数并先用估算值顶上
+- 内置宋体（Noto Serif SC）和楷体（Ma Shan Zheng）字体文件，黑体用系统字体，切换字体在安卓上真实可见
+- 点中间呼出工具栏时正文保持原亮度，不做雾化变暗
 - 点中间唤出工具栏：目录抽屉、字号（15–26）、行距、背景（纸白/米黄/护眼/夜间）、字体（宋/黑/楷）、亮度
 - 进度滑块按全书字符定位；夜间模式；阅读时长每 15 秒累计一次
 - 退出自动保存进度，下次打开回到原页；改字号/行距时按字符位置保位，不会跳页
@@ -34,7 +39,8 @@
 **我的**
 - 阅读时长：今天 / 最近七天 / 累计
 - 在读、读完、书架数量
-- 阅读偏好入口、检查更新、清空本地数据
+- 云端同步入口（Supabase 配置、立即同步、复制建表 SQL、断开）
+- 检查更新、清空本地数据（1.2.1 起去掉阅读偏好入口）
 
 **检查更新**（和手帳同一套模式）
 - 点「我的 → 检查更新」弹出底部弹层，自动检查并直接进入下载（清单走自己线上站点，不用 GitHub API，很快）
@@ -102,16 +108,26 @@ tools/                   自测脚本（CDP 截图）、hot-update.mjs（打热�
 | 书架元信息 | localStorage `shiyue:library` |
 | 阅读进度 | localStorage `shiyue:progress` |
 | 阅读设置 | localStorage `shiyue:settings` |
-| 时长统计 | localStorage `shiyue:daily` |
+| 时长统计 | localStorage `shiyue:daily`（删书不动它） |
+| 云同步配置 | localStorage `shiyue:cloud` |
+| 已同步书目（封面小勾） | localStorage `shiyue:cloud-synced` |
 
-全部数据只在本机，卸载 App 即清空。
+没开云同步时数据只在本机；开启后书和进度同步到自己的 Supabase 项目。
+
+## 云端同步（Supabase）
+
+「我的 → 云端同步」里填 Supabase 项目的 Project URL、anon public key 和同步码（至少 4 位，各设备填一样）。
+第一次使用先点「复制建表语句」，去 Supabase 后台 → SQL Editor 跑一次，再回来点「保存并同步」。
+
+表 `public.read_sync` 一行存一条数据：`kind = book` 存整本书（含正文），`kind = progress` 存阅读进度，`kind = deleted` 是删除墓碑（避免别的设备把删掉的书又同步回来）。
+删除书时本地和云端一起删，阅读时长统计不动。启动 2.5 秒后和回到前台时自动同步；翻页/导入也会在几秒后自动同步。
 
 ## 热更（改界面不用重装 APK，和手帳同一套）
 
 用的是 `@capgo/capacitor-updater`，但**不走 capgo 的服务器**（`autoUpdate: false`、`statsUrl` 为空），清单和包都放在自己的线上站点（妙搭）`updates/` 下，随 `lark-cli apps +deploy` 一起部署。
 
 - 站点：`https://4mpf78ag5fs5w.doubao.link/app/app_17mhnf30bjs`（app_id `app_17mhnf30bjs`，公开访问）
-- 清单：`{站点}/updates/latest.json` → `{ version: "202612231418"(12 位构建戳), appVersion: "1.2.0", url: "{站点}/updates/bundle-<戳>.zip", checksum: "<zip 的 SHA-256>", builtAt }`
+- 清单：`{站点}/updates/latest.json` → `{ version: "202612231418"(12 位构建戳), appVersion: "1.2.1", url: "{站点}/updates/bundle-<戳>.zip", checksum: "<zip 的 SHA-256>", builtAt }`
 - 读取方式：`CapacitorHttp.get` 原生 HTTP 拉清单（线上域名跨域，还会 302 跳到 CDN，原生 HTTP 不吃 CORS、能顺着跳转），不再走 GitHub API，秒开
 - 比新旧：`vite.config.ts` 每次构建盖一个年月日分构建戳 `__BUILD_VERSION__`，`latest.version <= 当前构建戳` 就算最新；装上新 APK 后不会被旧包倒灌
 - 逻辑：启动 3 秒后静默检查 → 有新版 `download({ url, version, checksum })`（checksum 必须是 zip 的 SHA-256）→ `next()` 挂起，下次启动生效；下载/安装/待重启时页面底部出现全局更新浮条（我的页里由弹层展示，不重复）

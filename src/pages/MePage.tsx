@@ -1,15 +1,19 @@
-import { ChevronRight, Clock3, Info, RefreshCw, Trash2, User } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronRight, Clock3, Cloud, RefreshCw, Trash2, User } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import CloudSyncSheet from '@/components/CloudSyncSheet';
 import TabBar from '@/components/TabBar';
 import UpdateSheet from '@/components/UpdateSheet';
+import { formatSyncTime, loadCloudConfig, type CloudConfig } from '@/lib/cloud';
 import { bookDb } from '@/lib/db';
 import { formatDuration, todayKey, useLibrary } from '@/lib/store';
 import { useUpdateProgress } from '@/lib/useUpdateProgress';
 import { APP_VERSION, BUILD_STAMP, formatBuildStamp } from '@/lib/version';
 
 export default function MePage() {
-  const { books, progress, daily, settings } = useLibrary();
+  const { books, progress, daily, cloudSyncing } = useLibrary();
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
+  const [cloud, setCloud] = useState<CloudConfig | null>(() => loadCloudConfig());
   const up = useUpdateProgress();
   const updateLabel =
     up.phase === 'ready'
@@ -21,6 +25,22 @@ export default function MePage() {
           : up.phase === 'installing'
             ? '准备安装…'
             : `v${APP_VERSION}`;
+
+  useEffect(() => {
+    const refresh = () => setCloud(loadCloudConfig());
+    window.addEventListener('read:cloud', refresh);
+    return () => window.removeEventListener('read:cloud', refresh);
+  }, []);
+
+  const cloudLabel = cloud
+    ? cloudSyncing
+      ? '同步中…'
+      : cloud.lastError
+        ? '同步失败'
+        : cloud.lastSyncAt
+          ? `已同步 ${formatSyncTime(cloud.lastSyncAt)}`
+          : '未同步'
+    : '未开启';
 
   const stats = useMemo(() => {
     const today = daily[todayKey()] ?? 0;
@@ -40,8 +60,8 @@ export default function MePage() {
   const clearAll = async () => {
     if (!window.confirm('清空书架和全部阅读进度？这个操作没法撤销。')) return;
     await bookDb.clear();
-    ['shiyue:library', 'shiyue:progress', 'shiyue:daily', 'shiyue:seeded'].forEach((k) =>
-      localStorage.removeItem(k),
+    ['shiyue:library', 'shiyue:progress', 'shiyue:daily', 'shiyue:seeded', 'shiyue:cloud-synced'].forEach(
+      (k) => localStorage.removeItem(k),
     );
     location.reload();
   };
@@ -58,7 +78,9 @@ export default function MePage() {
         </div>
         <div className="min-w-0">
           <div className="text-[15px] font-medium">本地读者</div>
-          <div className="mt-0.5 text-[11px] text-muted">书和进度都只存在这台设备上</div>
+          <div className="mt-0.5 text-[11px] text-muted">
+            {cloud ? '书和阅读进度已开启云端同步' : '书和进度都存在这台设备上'}
+          </div>
         </div>
       </div>
 
@@ -86,14 +108,10 @@ export default function MePage() {
 
       <div className="mx-5 mt-4 overflow-hidden rounded-2xl bg-white">
         <Row
-          icon={<Info size={16} strokeWidth={1.9} />}
-          label="阅读偏好"
-          value={`${settings.fontSize}px · ${
-            { paper: '米黄', white: '白纸', green: '护眼', night: '夜间' }[settings.theme]
-          }`}
-          onClick={() =>
-            window.alert('字号、行距、背景和字体都在阅读器里：点页面中间唤出工具栏，点「Aa」。')
-          }
+          icon={<Cloud size={16} strokeWidth={1.9} />}
+          label="云端同步"
+          value={cloudLabel}
+          onClick={() => setCloudOpen(true)}
         />
         <Row
           icon={<RefreshCw size={16} strokeWidth={1.9} />}
@@ -113,10 +131,11 @@ export default function MePage() {
         Read v{APP_VERSION}
         {BUILD_STAMP ? ` · 更新于 ${formatBuildStamp()}` : ''}
         <br />
-        支持 txt / epub 导入 · 分页阅读 · 字号字体背景可调
+        支持 txt / epub 导入 · 分页阅读 · 云端同步
       </p>
 
       <UpdateSheet open={updateOpen} onClose={() => setUpdateOpen(false)} />
+      <CloudSyncSheet open={cloudOpen} onClose={() => setCloudOpen(false)} />
 
       <TabBar />
     </div>

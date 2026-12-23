@@ -1,5 +1,21 @@
 @import 'tailwindcss';
 
+/* 阅读器内置字体：安卓系统里没有宋体/楷体，不从包里带的话切换字体看不出变化 */
+@font-face {
+  font-family: 'Read Serif';
+  src: url('./assets/fonts/read-serif.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Read Kai';
+  src: url('./assets/fonts/read-kai.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 @theme {
   --color-paper: #f6f7f9;
   --color-card: #ffffff;
