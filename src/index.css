@@ -197,6 +197,18 @@
   animation: sheet-up 0.26s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+@keyframes drawer-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.drawer-left {
+  animation: drawer-in-left 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -276,4 +288,21 @@ input[type='range']::-webkit-slider-thumb {
   background: #fff;
   border: 0.5px solid rgba(0, 0, 0, 0.12);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+/* 阅读进度条：轨道圆润、圆形滑块大一点 */
+.reader-progress::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 2px 5px rgba(0, 0, 0, 0.26);
+}
+
+/* 亮度滑块：窄一点、短一点 */
+.brightness-range::-webkit-slider-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
 }

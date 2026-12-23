@@ -40,10 +40,13 @@ const FONT_OPTIONS: [ReaderSettings['font'], string][] = [
 ];
 
 const THEMES = {
-  paper: { bg: '#f6efdf', text: '#2f2a22', sub: '#9a907d', line: 'rgba(47,42,34,0.12)' },
-  white: { bg: '#ffffff', text: '#1b1e23', sub: '#9aa0a8', line: 'rgba(27,30,35,0.1)' },
-  green: { bg: '#e7efe3', text: '#26302a', sub: '#7d8a7c', line: 'rgba(38,48,42,0.12)' },
-  night: { bg: '#17181b', text: '#8d9298', sub: '#5b6067', line: 'rgba(255,255,255,0.08)' },
+  paper: { bg: '#f6efdf', text: '#2f2a22', sub: '#9a907d', line: 'rgba(47,42,34,0.12)', accent: '#a07c59' },
+  white: { bg: '#ffffff', text: '#1b1e23', sub: '#9aa0a8', line: 'rgba(27,30,35,0.1)', accent: '#8f7358' },
+  green: { bg: '#e7efe3', text: '#26302a', sub: '#7d8a7c', line: 'rgba(38,48,42,0.12)', accent: '#6f8c75' },
+  mist: { bg: '#e7edf1', text: '#25313a', sub: '#7e8d97', line: 'rgba(37,49,58,0.12)', accent: '#6d8899' },
+  rose: { bg: '#efe4e2', text: '#352a2a', sub: '#9b8886', line: 'rgba(53,42,42,0.12)', accent: '#a27772' },
+  lavender: { bg: '#ebe6f0', text: '#2e2833', sub: '#8f8399', line: 'rgba(46,40,51,0.12)', accent: '#88779b' },
+  night: { bg: '#17181b', text: '#8d9298', sub: '#5b6067', line: 'rgba(255,255,255,0.08)', accent: '#8b929b' },
 } as const;
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
@@ -70,11 +73,10 @@ export default function ReaderPage() {
     done: boolean;
     est: number;
   } | null>(null);
-  const [anim, setAnim] = useState<{ slices: Slice[]; dir: 1 | -1; key: number } | null>(null);
+  const [anim, setAnim] = useState<{ dir: 1 | -1 } | null>(null);
 
   const pendingOffset = useRef<number | null>(null);
   const areaRef = useRef<HTMLDivElement>(null);
-  const animKey = useRef(0);
   const animTimer = useRef<number | null>(null);
   const gesture = useRef({ x: 0, y: 0, t: 0 });
   const loadedRef = useRef(false);
@@ -267,12 +269,8 @@ export default function ReaderPage() {
 
   const playAnim = (dir: 1 | -1) => {
     if (!pages.length) return;
-    /* 旧页只作为静止底页垫在新页下面，新页滑完就撤掉；不留 transform 图层，避免翻页残影 */
-    setAnim({
-      slices: pages[page]?.slices ?? [],
-      dir,
-      key: ++animKey.current,
-    });
+    /* 新页从侧边滑入，旧页不留在下面，避免两层文字叠在一起 */
+    setAnim({ dir });
     if (animTimer.current) window.clearTimeout(animTimer.current);
     animTimer.current = window.setTimeout(() => {
       animTimer.current = null;
@@ -449,19 +447,11 @@ export default function ReaderPage() {
       >
         {/* ref 放在没有内边距的这一层：拿到的才是真正能排字的宽高 */}
         <div ref={areaRef} className="relative h-full w-full">
-          {anim ? (
-            <div
-              key={`out-${anim.key}`}
-              className="reader-page pointer-events-none absolute inset-0 z-0"
-              aria-hidden="true"
-            >
-              {renderSlices(anim.slices)}
-            </div>
-          ) : null}
           <div
             key={`${chapter}-${page}`}
             className="reader-page absolute inset-0 z-[1]"
             style={{
+              background: theme.bg,
               animation: anim
                 ? `page-in-${anim.dir > 0 ? 'next' : 'prev'} 200ms cubic-bezier(0.22,0.61,0.36,1)`
                 : undefined,
@@ -546,12 +536,11 @@ export default function ReaderPage() {
             max={1000}
             value={Math.round(percent * 1000)}
             onChange={(e) => seek(Number(e.target.value) / 1000)}
-            className="h-1 w-full appearance-none rounded-full"
+            className="reader-progress h-1.5 w-full appearance-none rounded-full"
             style={{
-              background: `linear-gradient(90deg, ${night ? '#7f8890' : '#2b5ce6'} ${
+              background: `linear-gradient(90deg, ${theme.accent} ${
                 percent * 100
               }%, ${theme.line} ${percent * 100}%)`,
-              accentColor: night ? '#7f8890' : '#2b5ce6',
             }}
           />
           <div className="mt-1.5 flex justify-between text-[10px]" style={{ color: theme.sub }}>
@@ -582,8 +571,14 @@ export default function ReaderPage() {
         </div>
       </div>
 
-      {/* 目录 */}
-      <Sheet open={sheet === 'toc'} onClose={() => setSheet(null)} title="目录" dark={night} maxHeight="72vh">
+      {/* 目录：左侧抽屉 */}
+      <Sheet
+        open={sheet === 'toc'}
+        onClose={() => setSheet(null)}
+        title="目录"
+        dark={night}
+        placement="left"
+      >
         <div>
           {book.chapterList.map((c, i) => (
             <button
@@ -614,7 +609,7 @@ export default function ReaderPage() {
         maxHeight="72vh"
       >
         <div className="px-5 pb-4">
-          <Section label="字号" sub={`${settings.fontSize}px`}>
+          <Section label="字号">
             <div className="flex items-center gap-3">
               <StepBtn
                 night={night}
@@ -654,19 +649,40 @@ export default function ReaderPage() {
           <Section label="行距">
             <div className="flex gap-2">
               {[
-                { v: 1.55, t: '紧凑' },
-                { v: 1.75, t: '适中' },
-                { v: 2.0, t: '宽松' },
-              ].map((o) => (
-                <Pill
-                  key={o.v}
-                  night={night}
-                  active={Math.abs(settings.lineHeight - o.v) < 0.01}
-                  onClick={() => updateSettings({ lineHeight: o.v })}
-                >
-                  {o.t}
-                </Pill>
-              ))}
+                { v: 1.55, gap: 3, label: '紧凑' },
+                { v: 1.75, gap: 5, label: '适中' },
+                { v: 2.0, gap: 8, label: '宽松' },
+              ].map((o) => {
+                const active = Math.abs(settings.lineHeight - o.v) < 0.01;
+                return (
+                  <button
+                    key={o.v}
+                    onClick={() => updateSettings({ lineHeight: o.v })}
+                    aria-label={`行距${o.label}`}
+                    className="flex h-9 flex-1 items-center justify-center rounded-lg"
+                    style={{
+                      background: active
+                        ? night
+                          ? 'rgba(255,255,255,0.14)'
+                          : '#eef1fb'
+                        : night
+                          ? 'rgba(255,255,255,0.05)'
+                          : '#f7f8fa',
+                      color: active ? (night ? '#e6e8ea' : '#2b5ce6') : theme.sub,
+                    }}
+                  >
+                    <span className="flex w-[22px] flex-col" style={{ gap: o.gap }}>
+                      {[0, 1, 2, 3].map((i) => (
+                        <span
+                          key={i}
+                          className="block h-[1.5px] w-full rounded-full"
+                          style={{ background: 'currentColor' }}
+                        />
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </Section>
 
@@ -677,6 +693,9 @@ export default function ReaderPage() {
                   ['paper', '#f6efdf'],
                   ['white', '#ffffff'],
                   ['green', '#e7efe3'],
+                  ['mist', '#e7edf1'],
+                  ['rose', '#efe4e2'],
+                  ['lavender', '#ebe6f0'],
                   ['night', '#17181b'],
                 ] as const
               ).map(([key, color]) => (
@@ -697,7 +716,7 @@ export default function ReaderPage() {
             </div>
           </Section>
 
-          <Section label="字体" sub="8 款内置字体">
+          <Section label="字体">
             <div className="grid grid-cols-4 gap-1.5">
               {FONT_OPTIONS.map(([key, label]) => {
                 const active = settings.font === key;
@@ -729,19 +748,21 @@ export default function ReaderPage() {
           </Section>
 
           <Section label="亮度" sub={settings.dim === 0 ? '最亮' : `${Math.round((1 - settings.dim * 0.6) * 100)}%`}>
-            <input
-              type="range"
-              min={0}
-              max={90}
-              value={Math.round(settings.dim * 100)}
-              onChange={(e) => updateSettings({ dim: Number(e.target.value) / 100 })}
-              className="h-1 w-full appearance-none rounded-full"
-              style={{
-                background: `linear-gradient(90deg, ${night ? '#7f8890' : '#2b5ce6'} ${
-                  settings.dim * 100
-                }%, ${theme.line} ${settings.dim * 100}%)`,
-              }}
-            />
+            <div className="w-[48%] max-w-[165px]">
+              <input
+                type="range"
+                min={0}
+                max={90}
+                value={Math.round(settings.dim * 100)}
+                onChange={(e) => updateSettings({ dim: Number(e.target.value) / 100 })}
+                className="brightness-range block h-[3px] w-full appearance-none rounded-full"
+                style={{
+                  background: `linear-gradient(90deg, ${theme.accent} ${
+                    settings.dim * 100
+                  }%, ${theme.line} ${settings.dim * 100}%)`,
+                }}
+              />
+            </div>
           </Section>
         </div>
       </Sheet>
@@ -766,31 +787,6 @@ function Section({
       </div>
       {children}
     </div>
-  );
-}
-
-function Pill({
-  active,
-  night,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  night: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex-1 rounded-lg py-1.5 text-[12px]"
-      style={{
-        background: active ? (night ? 'rgba(255,255,255,0.14)' : '#eef1fb') : night ? 'rgba(255,255,255,0.05)' : '#f7f8fa',
-        color: active ? (night ? '#e6e8ea' : '#2b5ce6') : undefined,
-      }}
-    >
-      {children}
-    </button>
   );
 }
 

@@ -37,6 +37,6 @@ export type ReaderSettings = {
   fontSize: number;
   lineHeight: number;
   font: 'serif' | 'sans' | 'xiaolai' | 'wenkai' | 'fangsong' | 'harmony' | 'zhisong' | 'xihei';
-  theme: 'paper' | 'white' | 'green' | 'night';
+  theme: 'paper' | 'white' | 'green' | 'mist' | 'rose' | 'lavender' | 'night';
   dim: number;
 };

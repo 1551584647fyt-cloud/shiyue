@@ -9,6 +9,7 @@ import ReaderPage from '@/pages/ReaderPage';
 import ShelfPage from '@/pages/ShelfPage';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { consumeIncomingFile, onIncomingFile } from '@/lib/incoming';
+import { handleBack } from '@/lib/back';
 import { useBookImport } from '@/lib/import';
 import { useLibrary } from '@/lib/store';
 
@@ -21,6 +22,7 @@ function BackHandler() {
     if (!Capacitor.isNativePlatform()) return;
     let dispose: (() => void) | undefined;
     void NativeApp.addListener('backButton', () => {
+      if (handleBack()) return;
       if (pathname === '/') void NativeApp.exitApp();
       else navigate(-1);
     }).then((handle) => {
