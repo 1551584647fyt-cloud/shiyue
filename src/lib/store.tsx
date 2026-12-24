@@ -231,6 +231,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       try {
         const rows = await cloudFetchAll(config);
         const cloudBooks = new Map<string, Book>();
+        const cloudBookAt = new Map<string, number>();
         const cloudProgress = new Map<string, Progress>();
         const tombstones = new Map<string, number>();
         const cloudGroups = new Map<string, BookGroup>();
@@ -242,6 +243,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
             const book = row.payload as Book;
             if (book && book.id && Array.isArray(book.chapterList)) {
               cloudBooks.set(row.item_id, book);
+              cloudBookAt.set(row.item_id, updatedAt);
             }
           } else if (row.kind === 'progress') {
             const prog = row.payload as Progress;
@@ -306,6 +308,23 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           }
         }
         const pending = loadPendingDeletes();
+
+        /* 1.3.7：云端有删除墓碑，却还留着删除前留下的旧正文/进度/meta（之前删除请求偶尔没删干净，
+           或跟同步交错写回）→ 这里按墓碑补清一次；墓碑比旧正文新才清，避免误删删后重新传上来的书 */
+        for (const [id, deletedAt] of tombstones) {
+          if (pending[id]) continue;
+          if (!cloudBooks.has(id) && !cloudProgress.has(id) && !cloudMeta.has(id)) continue;
+          if ((cloudBookAt.get(id) ?? 0) > deletedAt) continue;
+          try {
+            await cloudDeleteBook(config, id);
+            cloudBooks.delete(id);
+            cloudBookAt.delete(id);
+            cloudProgress.delete(id);
+            cloudMeta.delete(id);
+          } catch {
+            /* 下次同步再清，不影响书架正常使用 */
+          }
+        }
 
         /* 分类：本地和云端按 updatedAt 合并，删除用墓碑（deletedAt）防止另一台设备又传回来 */
         const localGroupMap = new Map(localGroups.map((g) => [g.id, g]));

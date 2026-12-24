@@ -73,6 +73,114 @@ const THEMES = {
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 
+/** 长按多久算「选中文字」：比系统长按菜单(~500ms)稍早一点，避免又弹系统菜单 */
+const LONG_PRESS_MS = 430;
+
+function hexToRgba(hex: string, alpha: number) {
+  const raw = hex.replace('#', '');
+  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw;
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return `rgba(160, 124, 89, ${alpha})`;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** 长按点是不是落在正文文字上（空白处不触发选字） */
+function isTextPoint(x: number, y: number) {
+  const el = document.elementFromPoint(x, y);
+  const p = el?.closest?.('p');
+  if (!p) return false;
+  const page = p.closest('.reader-page');
+  return Boolean(page && !p.closest('.page-flip-face'));
+}
+
+/** 把长按位置变成一句完整的话（句号/问号/感叹号之间），方便直接复制 */
+function createSentenceRange(x: number, y: number): Range | null {
+  const doc = document as Document & {
+    caretRangeFromPoint?: (px: number, py: number) => Range | null;
+    caretPositionFromPoint?: (px: number, py: number) => CaretPosition | null;
+  };
+  let container: Node | null = null;
+  let offset = 0;
+
+  if (typeof doc.caretRangeFromPoint === 'function') {
+    const r = doc.caretRangeFromPoint(x, y);
+    if (!r) return null;
+    container = r.startContainer;
+    offset = r.startOffset;
+  } else if (typeof doc.caretPositionFromPoint === 'function') {
+    const pos = doc.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    container = pos.offsetNode;
+    offset = pos.offset;
+  }
+  if (!container) return null;
+
+  const parentEl =
+    container.nodeType === Node.TEXT_NODE
+      ? container.parentElement
+      : container.nodeType === Node.ELEMENT_NODE
+        ? (container as Element).closest('p')
+        : null;
+  const p = parentEl?.closest('p');
+  const page = p?.closest('.reader-page');
+  if (!p || !page || p.closest('.page-flip-face')) return null;
+
+  if (container.nodeType !== Node.TEXT_NODE) {
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    const first = walker.nextNode();
+    if (!first) return null;
+    container = first;
+    offset = 0;
+  }
+
+  const raw = container.textContent ?? '';
+  if (!raw.trim()) return null;
+  offset = Math.max(0, Math.min(offset, raw.length - 1));
+
+  const isEnd = (ch: string) => '。！？!?'.includes(ch);
+  let start = offset;
+  while (start > 0 && !isEnd(raw[start - 1])) start--;
+  let end = offset;
+  if (end < raw.length && isEnd(raw[end])) {
+    end += 1;
+  } else {
+    while (end < raw.length && !isEnd(raw[end])) end++;
+    if (end < raw.length) end += 1;
+  }
+  while (end < raw.length && '”』」）)】》"\''.includes(raw[end])) end++;
+  while (start < end && /\s/.test(raw[start])) start++;
+  while (end > start && /\s/.test(raw[end - 1])) end--;
+  if (end <= start) return null;
+
+  const range = document.createRange();
+  range.setStart(container, start);
+  range.setEnd(container, end);
+  return range;
+}
+
+/** WebView 里 navigator.clipboard 不可用时，用老办法选中隐藏文本框再复制 */
+function copyWithTextarea(text: string) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
 export default function ReaderPage() {
   const { id = '' } = useParams();
   const [params] = useSearchParams();
@@ -85,6 +193,8 @@ export default function ReaderPage() {
   const [page, setPage] = useState(0);
   const [ui, setUi] = useState(false);
   const [sheet, setSheet] = useState<'toc' | 'settings' | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedText, setSelectedText] = useState('');
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [fontTick, setFontTick] = useState(0);
   const [positionRestored, setPositionRestored] = useState(false);
@@ -100,6 +210,7 @@ export default function ReaderPage() {
 
   const pendingOffset = useRef<number | null>(null);
   const areaRef = useRef<HTMLDivElement>(null);
+  const readingRef = useRef<HTMLDivElement>(null);
   const animTimer = useRef<number | null>(null);
   const gesture = useRef({ x: 0, y: 0, t: 0 });
   const loadedRef = useRef(false);
@@ -107,10 +218,87 @@ export default function ReaderPage() {
   const goNextRef = useRef<() => void>(() => {});
   const goPrevRef = useRef<() => void>(() => {});
   const volumeReadyRef = useRef(false);
+  const selectingRef = useRef(false);
+  const selectedTextRef = useRef('');
+  const longPressTimer = useRef<number | null>(null);
+  const longPressFired = useRef(false);
+  const activePointerId = useRef<number | null>(null);
+  const pressPoint = useRef<{ x: number; y: number } | null>(null);
+  const selectPoint = useRef<{ x: number; y: number } | null>(null);
 
   progressRef.current = progress;
   const theme = THEMES[settings.theme];
   const night = settings.theme === 'night';
+
+  const cancelLongPressTimer = useCallback(() => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  }, []);
+
+  const exitSelecting = useCallback(() => {
+    cancelLongPressTimer();
+    selectingRef.current = false;
+    selectedTextRef.current = '';
+    setSelecting(false);
+    setSelectedText('');
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      /* 浏览器不支持就算了 */
+    }
+  }, [cancelLongPressTimer]);
+
+  /* 长按触发后，等正文切到可选中样式再执行选区 */
+  useEffect(() => {
+    if (!selecting) return;
+    const pt = selectPoint.current;
+    selectPoint.current = null;
+    if (!pt) return;
+    const range = createSentenceRange(pt.x, pt.y);
+    const sel = window.getSelection();
+    if (!range || !sel) {
+      exitSelecting();
+      return;
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const text = sel.toString();
+    if (!text.trim()) {
+      exitSelecting();
+      return;
+    }
+    selectedTextRef.current = text;
+    setSelectedText(text);
+  }, [selecting, exitSelecting]);
+
+  /* 拖动选区手柄 / 点空白处收起选区时同步复制按钮 */
+  useEffect(() => {
+    const onSelChange = () => {
+      if (!selectingRef.current) return;
+      const text = window.getSelection()?.toString() ?? '';
+      if (text.trim()) {
+        selectedTextRef.current = text;
+        setSelectedText(text);
+        return;
+      }
+      window.setTimeout(() => {
+        if (!selectingRef.current) return;
+        const cur = window.getSelection()?.toString() ?? '';
+        if (!cur.trim()) exitSelecting();
+      }, 90);
+    };
+    document.addEventListener('selectionchange', onSelChange);
+    return () => document.removeEventListener('selectionchange', onSelChange);
+  }, [exitSelecting]);
+
+  /* 翻页 / 改字号等导致排版变化时，收起旧选区 */
+  const styleKeyForSelect = `${settings.fontSize}|${settings.lineHeight}|${settings.font}|${fontTick}`;
+  useEffect(() => {
+    if (selectingRef.current) exitSelecting();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapter, page, styleKeyForSelect]);
 
   /* ── 打开：接着上次的位置 ───────────────────────── */
   useEffect(() => {
@@ -365,7 +553,7 @@ export default function ReaderPage() {
   goPrevRef.current = goPrev;
 
   /* 音量键翻页只在全屏阅读时生效：工具栏/目录/设置弹层出来时交还给系统调音量 */
-  const volumeReady = Boolean(book) && !ui && sheet === null;
+  const volumeReady = Boolean(book) && !ui && sheet === null && !selecting;
   volumeReadyRef.current = volumeReady;
 
   useEffect(() => {
@@ -415,6 +603,10 @@ export default function ReaderPage() {
   /* 键盘：电脑上也能翻 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (selectingRef.current) {
+        if (e.key === 'Escape') exitSelecting();
+        return;
+      }
       if (e.key === 'ArrowRight') goNext();
       else if (e.key === 'ArrowLeft') goPrev();
       else if (e.key === 'Escape') {
@@ -424,10 +616,12 @@ export default function ReaderPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goNext, goPrev, sheet]);
+  }, [goNext, goPrev, sheet, exitSelecting]);
 
   useEffect(() => () => {
     if (animTimer.current) window.clearTimeout(animTimer.current);
+    if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    if (selectingRef.current) window.getSelection()?.removeAllRanges();
     void setVolumePaging(false);
     void applyStatusBar('#f6f7f9', true);
   }, []);
@@ -453,7 +647,65 @@ export default function ReaderPage() {
     setPage(clamp(Math.round(clamp(local, 0, 1) * (pgs.length - 1)), 0, Math.max(0, pgs.length - 1)));
   };
 
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const onReaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    cancelLongPressTimer();
+    longPressFired.current = false;
+    if (selectingRef.current) return;
+
+    const x = e.clientX;
+    const y = e.clientY;
+    gesture.current = { x, y, t: Date.now() };
+    activePointerId.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* 某些浏览器不支持就算了 */
+    }
+
+    /* 呼出工具栏 / 弹层时、或按在空白处不触发长按选字 */
+    if (ui || sheet !== null || !isTextPoint(x, y)) return;
+    pressPoint.current = { x, y };
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = null;
+      const pt = pressPoint.current;
+      if (!pt || selectingRef.current) return;
+      longPressFired.current = true;
+      const pid = activePointerId.current;
+      if (pid !== null) {
+        try {
+          readingRef.current?.releasePointerCapture(pid);
+        } catch {
+          /* 已经松开也没关系 */
+        }
+        activePointerId.current = null;
+      }
+      selectPoint.current = pt;
+      selectingRef.current = true;
+      setSelecting(true);
+    }, LONG_PRESS_MS);
+  };
+
+  const onReaderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (selectingRef.current || longPressTimer.current === null) return;
+    const pt = pressPoint.current;
+    if (!pt) return;
+    if (Math.hypot(e.clientX - pt.x, e.clientY - pt.y) > 10) cancelLongPressTimer();
+  };
+
+  const onReaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    cancelLongPressTimer();
+    activePointerId.current = null;
+    if (longPressFired.current) {
+      longPressFired.current = false;
+      return;
+    }
+    if (selectingRef.current) {
+      /* 选区里点一下只用来收选区，不翻页 */
+      exitSelecting();
+      return;
+    }
+
     const dx = e.clientX - gesture.current.x;
     const dy = e.clientY - gesture.current.y;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -477,6 +729,32 @@ export default function ReaderPage() {
       else if (rel > 0.68) goNext();
       else setUi(true);
     }
+  };
+
+  const onReaderPointerCancel = () => {
+    cancelLongPressTimer();
+    activePointerId.current = null;
+    longPressFired.current = false;
+  };
+
+  const copySelectedText = async () => {
+    const text = (window.getSelection()?.toString() || selectedTextRef.current || '').trim();
+    if (!text) {
+      exitSelecting();
+      return;
+    }
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) ok = copyWithTextarea(text);
+    exitSelecting();
+    showToast(ok ? '已复制' : '复制失败，请重试');
   };
 
   if (!book) {
@@ -506,32 +784,39 @@ export default function ReaderPage() {
       </p>
     ));
 
+  const selectionBg = night
+    ? 'rgba(108, 136, 178, 0.42)'
+    : hexToRgba(theme.accent, 0.3);
+  const selectedCount = selectedText.trim().length;
+
   return (
     <div
-      className="fixed inset-0 flex flex-col select-none"
-      style={{ background: theme.bg, color: theme.text }}
+      className={`fixed inset-0 flex flex-col select-none${selecting ? ' reader-selecting' : ''}`}
+      style={
+        {
+          background: theme.bg,
+          color: theme.text,
+          '--reader-sel': selectionBg,
+        } as React.CSSProperties
+      }
     >
       {/* 正文区：左右留白按屏宽算，字大时看着不那么挤 */}
       <div
+        ref={readingRef}
         className="flex-1 overflow-hidden"
         style={{
           paddingLeft: 'max(22px, 6vw)',
           paddingRight: 'max(22px, 6vw)',
           paddingTop: 'calc(env(safe-area-inset-top) + 30px)',
           paddingBottom: 44,
-          touchAction: 'none',
+          touchAction: selecting ? 'manipulation' : 'none',
         }}
-        onPointerDown={(e) => {
-          gesture.current = { x: e.clientX, y: e.clientY, t: Date.now() };
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {
-            /* 某些浏览器不支持就算了 */
-          }
-        }}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => {
-          /* 触摸被系统打断时不误翻页 */
+        onPointerDown={onReaderPointerDown}
+        onPointerMove={onReaderPointerMove}
+        onPointerUp={onReaderPointerUp}
+        onPointerCancel={onReaderPointerCancel}
+        onContextMenu={(e) => {
+          if ((e.target as Element).closest?.('.reader-page p')) e.preventDefault();
         }}
       >
         {/* ref 放在没有内边距的这一层：拿到的才是真正能排字的宽高 */}
@@ -606,6 +891,46 @@ export default function ReaderPage() {
           {pageText} · {Math.round(percent * 100)}%
         </span>
       </div>
+
+      {/* 长按选中文字后的复制浮条 */}
+      {selecting && selectedCount > 0 ? (
+        <div
+          className="fixed left-1/2 z-50 flex -translate-x-1/2 items-center rounded-full p-1 pl-3.5"
+          style={{
+            bottom: 'calc(max(env(safe-area-inset-bottom), 10px) + 38px)',
+            background: night ? 'rgba(44, 46, 51, 0.97)' : 'rgba(255, 255, 255, 0.97)',
+            color: night ? '#e8eaed' : '#1b1e23',
+            border: `1px solid ${night ? 'rgba(255,255,255,0.1)' : 'rgba(20,24,33,0.08)'}`,
+            boxShadow: night
+              ? '0 10px 28px rgba(0,0,0,0.5)'
+              : '0 10px 28px rgba(20,24,33,0.18)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            animation: 'context-pop 0.16s cubic-bezier(0.2,0.8,0.2,1) both',
+          }}
+        >
+          <span className="whitespace-nowrap text-[11px] tabular-nums" style={{ opacity: 0.55 }}>
+            已选 {selectedCount} 字
+          </span>
+          <button
+            onClick={() => void copySelectedText()}
+            className="tap-scale ml-2 h-8 rounded-full px-4 text-[13px] font-medium"
+            style={{
+              background: night ? '#e8eaed' : '#1b1e23',
+              color: night ? '#1b1e23' : '#ffffff',
+            }}
+          >
+            复制
+          </button>
+          <button
+            onClick={exitSelecting}
+            className="tap-scale ml-0.5 h-8 rounded-full px-3 text-[13px]"
+            style={{ color: theme.sub }}
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
 
       {/* 顶栏 */}
       <div
